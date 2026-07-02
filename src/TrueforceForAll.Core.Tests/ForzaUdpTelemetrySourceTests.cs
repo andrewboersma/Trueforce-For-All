@@ -21,7 +21,9 @@ namespace TrueforceForAll.Core.Tests
         private const int OFF_CURRENT_RPM  = 16;
         private const int OFF_ACCEL_Y      = 24;   // heave (m/s^2, up)
         private const int OFF_NORM_SUSP_FL = 68;   // normalized susp travel[4], 0=droop..1=compressed
+        private const int OFF_SLIP_ANGLE_FL = 164; // tyre slip angle[4], radians, signed
         private const int OFF_COMBINED_FL  = 180;  // tyre combined slip[4]
+        private const int OFF_SUSP_TRAVEL_M_FL = 196; // suspension travel[4], meters
         private const int OFF_CAR_ORDINAL  = 212;
         private const int OFF_NUM_CYL      = 228;
         private const int OFF_SPEED        = 256;  // m/s
@@ -40,7 +42,7 @@ namespace TrueforceForAll.Core.Tests
             int raceOn = 1, float maxRpm = 8000f, float rpm = 5000f, float heave = 9.0f,
             float combinedSlip = 0.7f, int carOrdinal = 2468, int cylinders = 8,
             float speedMs = 30f, byte accel = 200, byte gear = 4, sbyte steer = 0,
-            float suspTravel = 0.5f)
+            float suspTravel = 0.5f, float slipAngleRad = 0f, float suspTravelM = 0.2f)
         {
             var b = new byte[HorizonDashLength];
             PutInt32(b, OFF_IS_RACE_ON, raceOn);
@@ -48,7 +50,9 @@ namespace TrueforceForAll.Core.Tests
             PutFloat(b, OFF_CURRENT_RPM, rpm);
             PutFloat(b, OFF_ACCEL_Y, heave);
             for (int i = 0; i < 4; i++) PutFloat(b, OFF_NORM_SUSP_FL + i * 4, suspTravel);
+            for (int i = 0; i < 4; i++) PutFloat(b, OFF_SLIP_ANGLE_FL + i * 4, slipAngleRad);
             for (int i = 0; i < 4; i++) PutFloat(b, OFF_COMBINED_FL + i * 4, combinedSlip);
+            for (int i = 0; i < 4; i++) PutFloat(b, OFF_SUSP_TRAVEL_M_FL + i * 4, suspTravelM);
             PutInt32(b, OFF_CAR_ORDINAL, carOrdinal);
             PutInt32(b, OFF_NUM_CYL, cylinders);
             PutFloat(b, OFF_SPEED, speedMs);
@@ -152,6 +156,55 @@ namespace TrueforceForAll.Core.Tests
         }
 
         [Fact]
+        public void DrivingFrame_ExtractsFrontSlipAngleAndSuspTravel()
+        {
+            // Past the settle window, the front-axle slip angle (Forza offset
+            // 164) and suspension travel in meters (offset 196) are extracted as
+            // the front-pair average. These are the SAT-model inputs the parser
+            // previously skipped entirely.
+            var src = NewSource();
+            src.ParsePacket(DashPacket(), HorizonDashLength);   // open + spend settle window
+            Thread.Sleep(450);
+            var f = src.ParsePacket(DashPacket(slipAngleRad: 0.12f, suspTravelM: 0.05f), HorizonDashLength);
+
+            Assert.True(f.FrontSlipAngleRad.HasValue);
+            Assert.Equal(0.12, f.FrontSlipAngleRad.Value, 4);
+            Assert.True(f.FrontSuspTravelMeters.HasValue);
+            Assert.Equal(0.05, f.FrontSuspTravelMeters.Value, 4);
+        }
+
+        [Fact]
+        public void FrontSlipAngle_IsSignedFrontPairAverage()
+        {
+            // Slip angle is signed (slip direction) and averaged across the two
+            // front tires, so opposite-sign fronts partially cancel and a
+            // negative pair yields a negative average (used as the SAT sign).
+            var src = NewSource();
+            src.ParsePacket(DashPacket(), HorizonDashLength);
+            Thread.Sleep(450);
+
+            var b = DashPacket();
+            PutFloat(b, OFF_SLIP_ANGLE_FL + 0, -0.20f);  // FL
+            PutFloat(b, OFF_SLIP_ANGLE_FL + 4, -0.10f);  // FR
+            var f = src.ParsePacket(b, HorizonDashLength);
+
+            Assert.Equal(-0.15, f.FrontSlipAngleRad.Value, 4);   // (-0.20 + -0.10)/2
+        }
+
+        [Fact]
+        public void SpawnFrame_SuppressesSatChannels()
+        {
+            // During the spawn settle window the SAT inputs are zeroed like the
+            // other grip channels, so a placement transient can't drive a jolt
+            // through a future SAT model.
+            var src = NewSource();
+            var f = src.ParsePacket(DashPacket(slipAngleRad: 0.3f, suspTravelM: 0.2f), HorizonDashLength);
+
+            Assert.Equal(0.0, f.FrontSlipAngleRad.GetValueOrDefault(), 6);
+            Assert.Equal(0.0, f.FrontSuspTravelMeters.GetValueOrDefault(), 6);
+        }
+
+        [Fact]
         public void PausedFrame_ZeroesVolatileChannels()
         {
             var src = NewSource();
@@ -160,6 +213,10 @@ namespace TrueforceForAll.Core.Tests
             Assert.Equal(0.0, f.Rpms, 6);
             Assert.Equal(0.0, f.SpeedKmh, 6);
             Assert.Equal("N", f.Gear);
+            // Paused frame leaves the SAT inputs null (not provided), so a model
+            // can tell "paused" from "zero force".
+            Assert.Null(f.FrontSlipAngleRad);
+            Assert.Null(f.FrontSuspTravelMeters);
         }
 
         [Fact]

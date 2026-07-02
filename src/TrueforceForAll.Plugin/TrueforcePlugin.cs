@@ -76,6 +76,112 @@ namespace TrueforceForAll.Plugin
         private AudioCaptureSource _audio;
         private HelperHost _helperHost;
         private UsbPcapFfbTap _ffbTap;
+        // Aligned telemetry + game-FFB capture log for offline FFB remodeling.
+        // Null when capture is off; armed/disarmed by the CAPTURE access code via
+        // ToggleFfbCapture(). Written from DispatchFrame (telemetry thread);
+        // toggled from the UI thread. FfbCaptureLog is internally locked and a
+        // disposed instance no-ops, so DispatchFrame only needs a local snapshot
+        // of the field before calling it.
+        private FfbCaptureLog _captureLog;
+
+        // High-rate FFB signal-chain trace (TRACE access code). Null when off.
+        // Written on the FFB provider thread (stream rate), toggled from the UI
+        // thread; the field is read into a local snapshot before use so a
+        // concurrent toggle-off can't NRE the provider. See FfbTrace.
+        private volatile FfbTrace _ffbTrace;
+
+        // Experimental Forza FFB profile (FORZAFFB access code). Reshapes the
+        // game's force to add the slip-angle saturation Forza lacks (the
+        // "front goes light" understeer cue), and turns on the existing
+        // smoothing + spike taming to calm Forza's jumpy off-road force. Default
+        // floor 0.20 = the "pronounced" setting chosen from the 12k-pair capture
+        // analysis (floor 0.35 only flattens Forza's steep climb; 0.20 produces
+        // an actual peak-then-drop). The reshaper only ATTENUATES (factor <= 1),
+        // so it can never produce a larger force than the game already sent.
+        private readonly SlipSaturationShaper _satShaper = new SlipSaturationShaper
+        {
+            // Peak at ~10 deg (not 7): a lot of normal cornering sits at 7-11 deg
+            // slip, and starting the drop at 7 deg lightened ordinary corners, not
+            // just slides ("feels light"). 0.18 keeps normal cornering at full
+            // weight and only lightens genuine slides past the grip limit.
+            PeakSlipAngleRad = 0.18,
+            FullSlipAngleRad = 0.35,   // ~20 deg, front fully washed out
+            DropFloor        = 0.30,   // dialed-in default (GAIN 3 / WEIGHT 0.4 / FLOOR 0.3)
+        };
+        // EMA-smoothed reshape factor (FFB thread only). The raw DropFactor is
+        // driven by the slip-angle signal, which is noisy and only refreshes at
+        // ~140 Hz; applying it directly stepped the force and read as FFB jitter.
+        // Smoothing it at the 1 kHz FFB rate turns those steps into ramps.
+        private float _smoothedDropFactor = 1f;
+        private volatile bool _forzaFfbProfileEnabled;
+        // Latest front slip angle (rad) cached from DispatchFrame for the FFB
+        // provider. float (32-bit) so the read on the FFB thread is atomic even
+        // on 32-bit SimHub; a Stopwatch-tick stamp gives freshness so a stale /
+        // non-Forza source never reshapes.
+        private volatile float _lastFrontSlipAngle;
+        private long _lastSlipAngleTicks;
+        // Snapshot of the user's FFB-filter settings, saved when the profile is
+        // switched on so toggling it off restores them exactly (clean A/B).
+        private bool  _forzaFfbSaved;
+        private float _savedSmoothMs;
+        private bool  _savedSpikeEnabled;
+        private bool  _savedSpikeSlew;
+        private float _savedSpikeCap;
+        private float _savedFfbScale;
+        private bool  _savedBandSplit;
+        private float _savedTextureGain;
+        private float _savedTextureCutoff;
+        // Live-tunable profile values (the "NAME value" FFB tuning access codes).
+        // Held here so a tweak persists across FORZAFFB off/on. DropFloor and
+        // PeakSlipAngleRad live on _satShaper (also mutated live).
+        // Default master gain raised to 3.0: tuned originally with Forza's in-game
+        // FFB at 2x, but the profile must work for users at STOCK Forza settings
+        // (~half the force), so it needs ~double the gain to feel right by default.
+        private float _pMasterGain      = 3.0f;
+        private float _pTextureGain     = 0.5f;    // rumble; cur is clean now (2-stage split)
+        private float _pTextureCutoffMs = 12.0f;
+        private float _pWeightGamma     = 0.4f;    // <1 boosts low-load weight; 1 = off (dialed-in default)
+        // Soft-knee for the WEIGHT boost: below this fraction of full scale the
+        // gamma curve is replaced by a straight line, capping the center gain at
+        // KNEE^(gamma-1) (finite) instead of the gamma curve's infinite slope at
+        // zero. This is what stops WEIGHT 0.4 from bucking the wheel on-center.
+        // Higher knee = lower center gain = more stable (but a bit less low-load
+        // pop); lower = livelier center but closer to the un-bounded gamma. 0 = off.
+        private float _pWeightKnee      = 0.18f;
+        private float _pCenterGain      = 0.0f;    // directional centering "fight"; 0 = off, sign flips dir
+        // Velocity damper: subtracts a torque proportional to how fast the wheel
+        // is turning, dissipating the energy that makes a high-gain wheel ring /
+        // wiggle after you yank it and let go. On by default for the Forza
+        // profile because the amplified return force is underdamped. 0 = off.
+        private float _pDamperGain      = 0.30f;   // dialed-in default; stabilizes WEIGHT 0.4 with gate off
+        // Damper center gate: the velocity damper is multiplied by (1 + DAMPCEN)
+        // at dead center and tapers (smoothstep) to its base value by DAMPWID of
+        // lock. This concentrates the anti-ring damping right where the WEIGHT
+        // gamma curve's small-signal gain peaks — the on-center band where the
+        // wheel snaps back and rings when you let go on a straight — while adding
+        // no drag in corners (where |steer| > DAMPWID and the factor is 1.0).
+        private float _pDamperCenterBoost = 1.0f;  // dialed-in default (2x damping at dead center); 0 = uniform
+        private float _pDamperCenterWidth = 0.1f;  // dialed-in default; boost fades to base by 10% of lock
+        // Noise gate: zero out forces below this fraction of full scale before the
+        // WEIGHT boost. Forza's near-center FFB is a low-amplitude fuzz; the gamma
+        // boost amplifies it hardest right there, so a heavy WEIGHT can re-introduce
+        // center jitter. A gate fixes that but makes the wheel feel loose/dead on
+        // centre, so it ships OFF by default; raise it only if center spazz returns.
+        private float _pNoiseGate       = 0.0f;
+        // Slip-saturation transition smoothing: EMA rate the reshape factor chases
+        // its target at. Lower = the lighten-on-slide / re-weight-on-grip handoff
+        // eases in/out instead of snapping. Only affects the TRANSITION rate, not
+        // the steady-state force at any slip angle.
+        private float _pSlideBlend      = 0.04f;
+        // Low-speed FFB fade. The trace proved Forza emits a rail-to-rail
+        // oscillating centering force when the wheel is tugged at a standstill
+        // (no tire load to stabilize it), and our boost makes it worse. There's
+        // no useful steering force to feel when parked, so fade the game force
+        // toward a floor as speed -> 0, killing the spazz at the source. Full
+        // force at/above LowSpeedFadeKmh, scaling to LowSpeedFadeFloor at 0.
+        private float _pLowSpeedFadeKmh   = 6.0f;   // 0 = off (no fade)
+        private float _pLowSpeedFadeFloor = 0.0f;   // force multiplier at a dead stop
+
         // Reads the wheel's physical steering off its HID controller interface,
         // so the stationary spring has a position to work with even when the
         // game reports none (Forza pause / pre-race countdown). See
@@ -121,6 +227,68 @@ namespace TrueforceForAll.Plugin
         // Trueforce stream). Lazily opens its own HID handle on first gated
         // frame; never touches the ep3 audio-haptic device.
         private RpmLedController _rpmLeds;
+        // Forza shift-light band onset: fraction of MaxRpm where the first rim
+        // LED lights (the bar fills from here to the limiter). Tunable live via
+        // the LEDONSET access code; higher = LEDs come on later / nearer redline.
+        private double _pForzaLedOnset = 0.65;
+
+        // Latest per-wheel Forza tire/road channels, published as SimHub
+        // properties for tactile / bass-shaker consumers (ShakeIt) that SimHub's
+        // generic Forza data doesn't surface. Immutable snapshot swapped
+        // atomically each frame on the telemetry thread (volatile reference, so
+        // no 64-bit tearing on 32-bit SimHub) and read by the property getters
+        // on the SimHub data thread. Null when the active source has no per-wheel
+        // data (non-Forza), which the getters report as 0.
+        private volatile ForzaWheelTelemetry _forzaWheels;
+
+        private sealed class ForzaWheelTelemetry
+        {
+            public WheelQuad SurfaceRumble, CombinedSlip, SlipRatio, SlipAngle,
+                             SuspTravel, SuspVel, PuddleDepth, OnRumbleStrip,
+                             WheelSpin, WheelLock;
+            public double AccelHeave, AccelSway, AccelSurge;
+            // Longitudinal load split by sign so a 2-zone (front/rear) shaker rig
+            // can feel accel at the squatting REAR and braking at the diving FRONT.
+            public double AccelPush, AccelBrake;
+            // Chassis speed (km/h) and a purpose-built per-axle road-texture
+            // envelope (0..1): a speed-driven tarmac hum + Forza's SurfaceRumble
+            // rough-surface boost, gated out at standstill. Meant to be played
+            // through a NOISE output so it feels like grain, not a pure tone.
+            public double SpeedKmh, RoadTexFront, RoadTexRear;
+            // Engine layer inputs: throttle 0..1 and rev fraction (Rpms/MaxRpm)
+            // 0..1. RpmPct drives the engine-rumble FREQUENCY (idle->redline),
+            // throttle+revs its intensity, so the car feels alive and revs.
+            public double Throttle, RpmPct;
+            // Per-axle grip-loss / slip-grind (0..1), speed-weighted. Derived from
+            // combined slip beyond the grip limit: a sliding tyre skates the
+            // contact patch, so its road rumble DROPS (RoadTex is ducked here) and
+            // a scrub/grind rises (this). Slides feel bigger at speed.
+            public double SlipGrindFront, SlipGrindRear;
+        }
+
+        // Previous per-wheel suspension travel + timestamp, for deriving the
+        // suspension VELOCITY (impact/bump/landing transient) the shaker effects
+        // want, since a ShakeIt formula can't differentiate a position channel.
+        // Telemetry-thread-only (DispatchFrame); no sync needed.
+        private WheelQuad _suspPrev;
+        private long      _suspPrevTicks;
+        private long      _lastForzaDiagTicks;   // throttles the [Forza-diag] log
+        private long      _lastForzaWheelTicks;  // last frame that carried real per-wheel quads
+
+        // SimHub-raw per-wheel path. Our private UDP socket only sees the LIVE
+        // game, so a SimHub replay (which feeds recorded data through DataUpdate,
+        // not our socket) leaves the UDP source reading empties and the shakers
+        // silent. SimHub records & replays the raw Forza struct (GetRawDataObject
+        // -> the same per-wheel fields), so we ALSO populate _forzaWheels from
+        // there in DataUpdate. That works in BOTH live and SimHub replay; when it
+        // fires it owns _forzaWheels and the UDP path stands down (_forzaWheels
+        // SimHubTicks gate) so the two writers don't fight.
+        private long      _forzaWheelsSimHubTicks;        // last DataUpdate that populated from SimHub raw
+        private Type      _fzRawType;                     // cached raw-object type
+        private System.Collections.Generic.Dictionary<string, Func<object, double>> _fzRawGetters;
+        private WheelQuad _fzRawSuspPrev;                 // suspVel prev (SimHub-raw path; separate from UDP)
+        private long      _fzRawSuspPrevTicks;
+        private long      _lastForzaRawDiagTicks;         // throttles the [Forza-raw] probe log
 
         // EXPERIMENTAL: kernel-driver IOCTL channel for the wheel-ownership
         // architecture. Null when the ExperimentalDriverIntercept setting is
@@ -224,6 +392,28 @@ namespace TrueforceForAll.Plugin
         private bool _telemetryStalled;
         private static readonly long FrameStallTicks = Stopwatch.Frequency / 2; // 500 ms
 
+        // Wheel angular velocity for the FFB velocity damper. d(steer)/dt, in
+        // steer-units (-1..1) per second, EMA-smoothed so the damper torque is
+        // itself clean (a noisy velocity would re-introduce the jitter we're
+        // trying to kill). Written on the telemetry thread, read on the FFB
+        // thread; 32-bit float access is atomic.
+        private volatile float _steerVel;
+        private float _prevSteerForVel;
+        private long  _prevSteerVelTicks;
+
+        // Physical-wheel velocity for the damper, derived on the FFB thread from
+        // the HID steering reader (SteerNorm / LastUpdateTicks). The let-go
+        // oscillation is a fast PHYSICAL wheel swing; Forza's 60 Hz EMA-smoothed
+        // telemetry _steerVel is too lagged (and 8-bit-quantized) to catch it,
+        // so the damper rode the wrong phase. The wheel's own position axis is
+        // higher-resolution and updates at the HID report rate, giving a fresher,
+        // cleaner velocity. Physical steer shares the game-steer sign (hot-lap
+        // trace corr 0.999), so the proven +Kd damper convention is unchanged.
+        // FFB-thread-only (read in MaybeReshapeFfb); no sync needed.
+        private float _physWheelVel;
+        private float _physVelPrevSteer;
+        private long  _physVelPrevTicks;
+
         // Smoothed steering used by the spring. Eased toward _lastSteerNorm on
         // each provider call (~250 Hz) so a low-resolution source (Forza's
         // 8-bit Steer, ~254 steps lock-to-lock) doesn't translate its quantized
@@ -236,6 +426,13 @@ namespace TrueforceForAll.Plugin
         // ~50 ms time constant at the 250 Hz provider rate. Fast enough to
         // track parking maneuvers, slow enough to dissolve 8-bit quantization.
         private const float SpringSteerEmaAlpha = 0.08f;
+        // Velocity-damper state for the parked spring (provider thread only).
+        // _pSpringDamp is the gain; the position spring alone is undamped and
+        // rings when the parked wheel is tugged, so this opposes wheel motion.
+        private float _springSteerVel;
+        private float _springSteerPrev;
+        private long  _springVelTicks;
+        private float _pSpringDamp = 0.06f;   // 0 = off; higher = more parked-tug damping
 
         // Stationary-spring desk self-test (SPRING code). When the deadline is
         // in the future, ApplyStationarySpring drives a synthetic centering
@@ -1112,6 +1309,23 @@ namespace TrueforceForAll.Plugin
             _springSteerEma += SpringSteerEmaAlpha * (steerRaw - _springSteerEma);
             float steer = _springSteerEma;
 
+            // Wheel angular velocity for the spring damper: d(steer)/dt off this
+            // path's (physical) steer signal, EMA-smoothed, guarded dt. The bare
+            // position spring is undamped and rings when you tug the parked wheel;
+            // this lets us subtract a torque that opposes the motion below.
+            long springNowTicks = Stopwatch.GetTimestamp();
+            if (_springVelTicks != 0)
+            {
+                double sdt = (springNowTicks - _springVelTicks) / (double)Stopwatch.Frequency;
+                if (sdt > 0.0003 && sdt < 0.5)
+                {
+                    float iv = (float)((steer - _springSteerPrev) / sdt);
+                    _springSteerVel += (iv - _springSteerVel) * 0.25f;
+                }
+            }
+            _springSteerPrev = steer;
+            _springVelTicks  = springNowTicks;
+
             // Linear speed fade: full at standstill, zero at cutoff. The
             // deficit-fill below is the primary safety mechanism; this fade
             // is a belt-and-braces backstop so the spring is provably gone
@@ -1154,10 +1368,21 @@ namespace TrueforceForAll.Plugin
             // never beyond, never against, so the spring can't fight the game's
             // own FFB and self-disengages once the game centers.
             float have = (Math.Sign((float)g) == Math.Sign(dir)) ? Math.Abs((float)g) : 0f;
-            float add  = desiredMag - have;
-            if (add <= 0f) return gameTarget;                // game already centers enough
+            float centerAdd = desiredMag - have;
+            if (centerAdd < 0f) centerAdd = 0f;              // game already centers enough
 
-            int result = g + (int)(add * dir);
+            // Velocity damper: a torque opposing wheel motion, pre-compensated for
+            // FfbScale like desiredMag and clamped to half scale. Same sign space
+            // as the re-centering force (positive FFB decreases steer), so +Kd*vel
+            // opposes an increasing-steer motion. Applied even when centerAdd is 0
+            // so it still bleeds energy as the oscillation whips through center.
+            float dampForce = _pSpringDamp * _springSteerVel * MaxLsb / ffbScale;
+            if (dampForce >  16383f) dampForce =  16383f;
+            else if (dampForce < -16383f) dampForce = -16383f;
+
+            if (centerAdd <= 0f && dampForce == 0f) return gameTarget;
+
+            int result = g + (int)(centerAdd * dir) + (int)dampForce;
             if (result >  32767) result =  32767;
             else if (result < -32768) result = -32768;
             return (short)result;
@@ -1676,7 +1901,11 @@ namespace TrueforceForAll.Plugin
                     // ep3 path (Forza Horizon, AC Rally, iRacing); for games
                     // that rely on ep0 (vanilla AC, F1, PC2), this kills FFB.
                     if (Settings != null && Settings.SkipFfbPassthrough)
-                        return ApplyStationarySpringIfActive((short?)0);
+                    {
+                        var spOnly = ApplyStationarySpringIfActive((short?)0);
+                        TraceFfb(null, spOnly, spOnly);
+                        return spOnly;
+                    }
 
                     // EXPERIMENTAL driver-intercept path takes precedence ONLY
                     // when it's active AND has a fresh sample. The intercepted
@@ -1687,26 +1916,33 @@ namespace TrueforceForAll.Plugin
                     // so when the setting is off this whole block is skipped and
                     // the FFB pipeline behaves exactly as it does without the
                     // feature: fall back to the USBPcap tap.
-                    short? chosen = null;
+                    short? rawTap = null;
                     string ffbSrc = "none";
                     if (_driverChannel != null && _driverChannel.IsOpen)
                     {
-                        chosen = _driverChannel.TryGetFreshFfbTarget(_device.FfbTargetMaxAgeMs);
-                        if (chosen.HasValue) ffbSrc = "driver";
+                        rawTap = _driverChannel.TryGetFreshFfbTarget(_device.FfbTargetMaxAgeMs);
+                        if (rawTap.HasValue) ffbSrc = "driver";
                     }
-                    if (!chosen.HasValue)
+                    if (!rawTap.HasValue)
                     {
-                        chosen = _ffbTap?.TryGetFreshFfbTarget(_device.FfbTargetMaxAgeMs);
-                        if (chosen.HasValue) ffbSrc = "pcap";
+                        rawTap = _ffbTap?.TryGetFreshFfbTarget(_device.FfbTargetMaxAgeMs);
+                        if (rawTap.HasValue) ffbSrc = "pcap";
                     }
                     if (_driverChannel != null)
                     {
                         long diagTick = System.Threading.Interlocked.Increment(ref _ffbDiagTick);
                         if ((diagTick % 1000) == 1)
                             SimHub.Logging.Current.Info(
-                                $"[Trueforce] ffb-pipeline tick#{diagTick} src={ffbSrc} target={(chosen.HasValue ? chosen.Value.ToString() : "null")} driverDecoded={_driverChannel.FfbSamplesDecoded}");
+                                $"[Trueforce] ffb-pipeline tick#{diagTick} src={ffbSrc} target={(rawTap.HasValue ? rawTap.Value.ToString() : "null")} driverDecoded={_driverChannel.FfbSamplesDecoded}");
                     }
-                    return ApplyStationarySpringIfActive(chosen);
+                    var afterSpring = ApplyStationarySpringIfActive(rawTap);
+                    // Fade the WHOLE output (game force + reshape + damper) toward
+                    // zero at low speed. Applied last so nothing additive (the
+                    // velocity damper especially) can survive to drive the wheel
+                    // once Forza's stabilizing standstill force is faded out.
+                    var finalOut    = ApplyLowSpeedFade(MaybeReshapeFfb(afterSpring));
+                    TraceFfb(rawTap, afterSpring, finalOut);
+                    return finalOut;
                 };
                 _device.FfbScale                 = Settings.FfbScale;
                 _device.FfbInvertSign            = Settings.FfbInvertSign;
@@ -1961,6 +2197,8 @@ namespace TrueforceForAll.Plugin
 
             // Pull initial values from globals (no car detected yet).
             ApplyActiveCarOverride();
+
+            RegisterForzaWheelProperties();
 
             // Telemetry source: SimHub fallback initially. The first DataUpdate
             // tick triggers the game-change block (since _activeGame starts
@@ -2315,6 +2553,48 @@ namespace TrueforceForAll.Plugin
             // Issue #13: hand the wheel back to the game while paused.
             UpdateStopStreamOnPauseGate();
 
+            // DIAGNOSTIC: every ~3 s, report whether our Forza UDP source is
+            // actually receiving packets and whether the per-wheel shaker
+            // snapshot is populated — pinpoints where a 0 shaker value comes
+            // from (no packets vs. null snapshot vs. real zero).
+            {
+                var fzd = _telemetrySource as ForzaUdpTelemetrySource;
+                long dnow = Stopwatch.GetTimestamp();
+                if (dnow - _lastForzaDiagTicks > Stopwatch.Frequency * 3)
+                {
+                    _lastForzaDiagTicks = dnow;
+                    var w = _forzaWheels;
+                    string ws = w == null ? "NULL"
+                        : $"SR.F={w.SurfaceRumble.FrontLeft:F3} SR.R={w.SurfaceRumble.RearLeft:F3} suspV.F={w.SuspVel.FrontLeft:F2} spin.R={w.WheelSpin.RearLeft:F3}";
+                    SimHub.Logging.Current.Info(
+                        $"[Forza-diag] src={(_telemetrySource?.Name ?? "null")} recv={(fzd != null ? fzd.PacketsReceived.ToString() : "n/a")} hz={_telemetrySource?.MeasuredHz:F0} raceOn={(fzd != null ? fzd.LastIsRaceOn.ToString() : "n/a")} wheels={ws}");
+
+                    // PROPERTY READ-BACK: resolve our shaker properties through
+                    // SimHub's OWN property manager — exactly how ShakeIt's NCalc
+                    // formula resolves [Name]. If these come back null, the name
+                    // ShakeIt sees differs from what we registered (so its input
+                    // bar stays dead even though _forzaWheels has data). Probe a
+                    // few candidate prefixes so the log pins the real one.
+                    string Probe(string n)
+                    {
+                        try { var v = pluginManager?.GetPropertyValue(n); return v == null ? "null" : v.ToString(); }
+                        catch (Exception ex) { return "ERR:" + ex.GetType().Name; }
+                    }
+                    SimHub.Logging.Current.Info(
+                        "[Forza-prop] " +
+                        $"TrueforcePlugin.Forza.WheelSpin.Rear={Probe("TrueforcePlugin.Forza.WheelSpin.Rear")} | " +
+                        $"Forza.WheelSpin.Rear={Probe("Forza.WheelSpin.Rear")} | " +
+                        $"TrueforceForAll.Forza.WheelSpin.Rear={Probe("TrueforceForAll.Forza.WheelSpin.Rear")} | " +
+                        $"TrueforcePlugin.Forza.SurfaceRumble.Front={Probe("TrueforcePlugin.Forza.SurfaceRumble.Front")}");
+                }
+            }
+
+            // Per-wheel shaker data from SimHub's recorded/replayed raw Forza
+            // struct. Lets a SimHub replay drive the bass shakers (our private
+            // UDP socket only sees the live game). No-op for non-Forza games.
+            if (IsForzaGameName(_activeGame))
+                PopulateForzaWheelsFromSimHubRaw(data);
+
             // Track game changes and auto-apply that game's default preset
             // (if one is bound in GameDefaults). Done before per-car override
             // so the loaded preset's CarOverrides dict is in place by the
@@ -2643,6 +2923,140 @@ namespace TrueforceForAll.Plugin
             }
         }
 
+        /// <summary>Build a name -> double-getter map over a raw game-data
+        /// object's public fields and properties (case-insensitive), cached per
+        /// type. Lets us pull Forza per-wheel fields by name without a compile
+        /// reference to SimHub's Forza raw class.</summary>
+        private void BuildRawGetters(Type t)
+        {
+            var map = new System.Collections.Generic.Dictionary<string, Func<object, double>>(
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var p in t.GetProperties())
+            {
+                if (!p.CanRead || p.GetIndexParameters().Length != 0) continue;
+                var pp = p;
+                map[p.Name] = o => { try { return Convert.ToDouble(pp.GetValue(o) ?? 0.0); } catch { return 0.0; } };
+            }
+            foreach (var f in t.GetFields())
+            {
+                if (map.ContainsKey(f.Name)) continue;
+                var ff = f;
+                map[f.Name] = o => { try { return Convert.ToDouble(ff.GetValue(o) ?? 0.0); } catch { return 0.0; } };
+            }
+            _fzRawType = t;
+            _fzRawGetters = map;
+        }
+
+        private double RawGet(object raw, params string[] names)
+        {
+            if (_fzRawGetters == null) return 0.0;
+            foreach (var n in names)
+                if (_fzRawGetters.TryGetValue(n, out var g)) return g(raw);
+            return 0.0;
+        }
+
+        /// <summary>Read a Front/Rear-Left/Right quad from the raw object by a
+        /// base field name (e.g. "TireSlipRatio" -> ...FrontLeft/FrontRight/
+        /// RearLeft/RearRight). Accepts alternate spellings per corner.</summary>
+        private WheelQuad RawQuad(object raw, string baseName)
+        {
+            return new WheelQuad(
+                RawGet(raw, baseName + "FrontLeft"),
+                RawGet(raw, baseName + "FrontRight"),
+                RawGet(raw, baseName + "RearLeft"),
+                RawGet(raw, baseName + "RearRight"));
+        }
+
+        /// <summary>Populate _forzaWheels from SimHub's raw Forza struct (which
+        /// SimHub records AND replays), so the bass shakers work during a SimHub
+        /// replay — our private UDP source only sees the live game and reads
+        /// empties during replay. When this fires it stamps _forzaWheelsSimHub
+        /// Ticks so the UDP path (DispatchFrame) stands down and the two writers
+        /// don't fight. Mirrors the UDP path's derivations (suspVel, spin/lock,
+        /// abs accel).</summary>
+        private void PopulateForzaWheelsFromSimHubRaw(GameData data)
+        {
+            object raw = null;
+            try { raw = data?.NewData?.GetRawDataObject(); } catch { raw = null; }
+
+            long now = Stopwatch.GetTimestamp();
+
+            // One-shot/throttled probe so we can SEE what SimHub actually exposes
+            // during the replay (type name + a couple of marker fields).
+            if (now - _lastForzaRawDiagTicks > Stopwatch.Frequency * 3)
+            {
+                _lastForzaRawDiagTicks = now;
+                if (raw == null)
+                    SimHub.Logging.Current.Info("[Forza-raw] GetRawDataObject()=null (SimHub carries no raw Forza data here).");
+                else
+                {
+                    if (_fzRawType != raw.GetType()) BuildRawGetters(raw.GetType());
+                    SimHub.Logging.Current.Info(
+                        $"[Forza-raw] type={raw.GetType().Name} fields={_fzRawGetters.Count} " +
+                        $"maxRpm={RawGet(raw, "EngineMaxRpm"):F0} raceOn={RawGet(raw, "IsRaceOn"):F0} " +
+                        $"slipRR={RawGet(raw, "TireSlipRatioRearLeft", "TireSlipRatioRearRight"):F3} " +
+                        $"surfFL={RawGet(raw, "SurfaceRumbleFrontLeft"):F3}");
+                }
+            }
+
+            if (raw == null) return;
+            if (_fzRawType != raw.GetType()) BuildRawGetters(raw.GetType());
+
+            // A populated frame has a real redline; empty/menu frames zero it.
+            double maxRpm = RawGet(raw, "EngineMaxRpm");
+            if (maxRpm <= 0.0) return;
+
+            var sr   = RawQuad(raw, "TireSlipRatio");
+            var surf = RawQuad(raw, "SurfaceRumble");
+            var comb = RawQuad(raw, "TireCombinedSlip");
+            var sa   = RawQuad(raw, "TireSlipAngle");
+            var stm  = RawQuad(raw, "SuspensionTravelMeters");
+            var pud  = RawQuad(raw, "WheelInPuddleDepth");
+            var rsRaw = RawQuad(raw, "WheelOnRumbleStrip");
+            var rs   = new WheelQuad(rsRaw.FrontLeft != 0 ? 1 : 0, rsRaw.FrontRight != 0 ? 1 : 0,
+                                     rsRaw.RearLeft != 0 ? 1 : 0,  rsRaw.RearRight != 0 ? 1 : 0);
+
+            // suspVel = |d(travel)/dt|, the impact/bump transient (own prev state).
+            WheelQuad suspVel = default(WheelQuad);
+            if (_fzRawSuspPrevTicks != 0)
+            {
+                double dt = (now - _fzRawSuspPrevTicks) / (double)Stopwatch.Frequency;
+                if (dt > 0.0005 && dt < 0.2)
+                    suspVel = new WheelQuad(
+                        Math.Abs(stm.FrontLeft  - _fzRawSuspPrev.FrontLeft)  / dt,
+                        Math.Abs(stm.FrontRight - _fzRawSuspPrev.FrontRight) / dt,
+                        Math.Abs(stm.RearLeft   - _fzRawSuspPrev.RearLeft)   / dt,
+                        Math.Abs(stm.RearRight  - _fzRawSuspPrev.RearRight)  / dt);
+            }
+            _fzRawSuspPrev = stm;
+            _fzRawSuspPrevTicks = now;
+
+            var spin = new WheelQuad(Math.Max(sr.FrontLeft, 0), Math.Max(sr.FrontRight, 0),
+                                     Math.Max(sr.RearLeft, 0),  Math.Max(sr.RearRight, 0));
+            var lockup = new WheelQuad(Math.Max(-sr.FrontLeft, 0), Math.Max(-sr.FrontRight, 0),
+                                       Math.Max(-sr.RearLeft, 0),  Math.Max(-sr.RearRight, 0));
+
+            _forzaWheels = new ForzaWheelTelemetry
+            {
+                SurfaceRumble = surf,
+                CombinedSlip  = comb,
+                SlipRatio     = sr,
+                SlipAngle     = sa,
+                SuspTravel    = stm,
+                SuspVel       = suspVel,
+                PuddleDepth   = pud,
+                OnRumbleStrip = rs,
+                WheelSpin     = spin,
+                WheelLock     = lockup,
+                AccelHeave    = Math.Abs(RawGet(raw, "AccelerationY")),
+                AccelSway     = Math.Abs(RawGet(raw, "AccelerationX")),
+                AccelSurge    = Math.Abs(RawGet(raw, "AccelerationZ")),
+                AccelPush     = Math.Max(RawGet(raw, "AccelerationZ"), 0.0),
+                AccelBrake    = Math.Max(-RawGet(raw, "AccelerationZ"), 0.0),
+            };
+            _forzaWheelsSimHubTicks = now;
+        }
+
         /// <summary>OnFrame handler bound to whichever ITelemetrySource is
         /// currently active. Runs on the source's polling thread (SimHub's
         /// data tick today; an MMF reader thread once enhanced sources land).
@@ -2684,6 +3098,137 @@ namespace TrueforceForAll.Plugin
                 if (frame.DrsActive        == null) frame.DrsActive        = _lastSimHubDrsActive;
             }
 
+            // Publish the per-wheel Forza tire/road channels for SimHub property
+            // consumers (bass shakers). Atomic reference swap; null on sources
+            // that don't surface per-wheel data so the getters fall back to 0.
+            //
+            // If the SimHub-raw path (DataUpdate, replay-capable) populated
+            // _forzaWheels within the last ~0.5 s, it owns the snapshot — stand
+            // down here so the live-UDP frames don't fight it (e.g. when a SimHub
+            // replay runs while the live game idles in a menu spitting empties).
+            bool simHubRawFresh = _forzaWheelsSimHubTicks != 0
+                && (Stopwatch.GetTimestamp() - _forzaWheelsSimHubTicks) < Stopwatch.Frequency / 2;
+            if (simHubRawFresh)
+            {
+                // SimHub-raw owns _forzaWheels this window; nothing to do.
+            }
+            else if (frame.SurfaceRumbleWheels.HasValue)
+            {
+                var susp = frame.SuspTravelWheels ?? default(WheelQuad);
+
+                // Per-wheel suspension velocity magnitude (m/s) = |d(travel)/dt|.
+                // The impact/bump/landing transient the shaker effects key off;
+                // abs because a shaker cares about the jolt size, not direction.
+                WheelQuad suspVel = default(WheelQuad);
+                long nowSusp = Stopwatch.GetTimestamp();
+                if (_suspPrevTicks != 0)
+                {
+                    double dt = (nowSusp - _suspPrevTicks) / (double)Stopwatch.Frequency;
+                    if (dt > 0.0005 && dt < 0.2)
+                        suspVel = new WheelQuad(
+                            Math.Abs(susp.FrontLeft  - _suspPrev.FrontLeft)  / dt,
+                            Math.Abs(susp.FrontRight - _suspPrev.FrontRight) / dt,
+                            Math.Abs(susp.RearLeft   - _suspPrev.RearLeft)   / dt,
+                            Math.Abs(susp.RearRight  - _suspPrev.RearRight)  / dt);
+                }
+                _suspPrev = susp;
+                _suspPrevTicks = nowSusp;
+
+                // Sign-split the slip ratio into wheelspin (driving past grip,
+                // ratio > 0) and lockup (braking past grip, ratio < 0), each a
+                // non-negative magnitude so a ShakeIt formula can bind it raw.
+                var sr = frame.SlipRatioWheels ?? default(WheelQuad);
+                var spin = new WheelQuad(Math.Max(sr.FrontLeft, 0), Math.Max(sr.FrontRight, 0),
+                                         Math.Max(sr.RearLeft, 0),  Math.Max(sr.RearRight, 0));
+                var lockup = new WheelQuad(Math.Max(-sr.FrontLeft, 0), Math.Max(-sr.FrontRight, 0),
+                                           Math.Max(-sr.RearLeft, 0),  Math.Max(-sr.RearRight, 0));
+
+                // Road-texture envelope (per axle, 0..1). A real tyre roars on
+                // tarmac proportional to speed and gets coarser on rough ground;
+                // Forza's SurfaceRumble alone is a flat rough-patch flag (0 on the
+                // road), so we synthesise the missing speed-hum and use Surface
+                // Rumble as the rough boost. Played through a noise output it
+                // reads as grain. Gated to zero at standstill so nothing buzzes
+                // when parked.
+                double spdKmh  = Math.Abs(frame.SpeedKmh);
+                double spdGate = Clamp01(spdKmh / 8.0);     // fade in over 0..8 km/h
+                double spdGrow = Clamp01(spdKmh / 140.0);   // hum builds to full ~140 km/h
+                double hum     = 0.28 * spdGrow;
+                var surfQ      = frame.SurfaceRumbleWheels ?? default(WheelQuad);
+                double surfF   = 0.5 * (surfQ.FrontLeft + surfQ.FrontRight);
+                double surfR   = 0.5 * (surfQ.RearLeft  + surfQ.RearRight);
+                double texF    = Clamp01((hum + 0.9 * surfF) * spdGate);
+                double texR    = Clamp01((hum + 0.9 * surfR) * spdGate);
+
+                // Grip loss from combined slip (Forza normalises ~1.0 = grip
+                // limit). A sliding axle skates the contact patch: its road grain
+                // DROPS (duck texF/texR) while a scrub/grind rises (slipGrind).
+                // Slides feel bigger at speed. This is the cross-fade you feel
+                // when a tyre lets go — losing rumble IS part of the slip cue.
+                var cmbQ       = frame.CombinedSlipWheels ?? default(WheelQuad);
+                double cmbF    = 0.5 * (cmbQ.FrontLeft + cmbQ.FrontRight);
+                double cmbR    = 0.5 * (cmbQ.RearLeft  + cmbQ.RearRight);
+                double gripF   = Clamp01((cmbF - 0.85) / 0.6);
+                double gripR   = Clamp01((cmbR - 0.85) / 0.6);
+                texF          *= (1.0 - 0.75 * gripF);
+                texR          *= (1.0 - 0.75 * gripR);
+                double slipSpdW = 0.4 + Clamp01(spdKmh / 90.0) * 1.2;   // 0.4..1.6
+                double slipGrF  = Clamp01(gripF * slipSpdW);
+                double slipGrR  = Clamp01(gripR * slipSpdW);
+
+                _forzaWheels = new ForzaWheelTelemetry
+                {
+                    SurfaceRumble = frame.SurfaceRumbleWheels.Value,
+                    CombinedSlip  = frame.CombinedSlipWheels  ?? default(WheelQuad),
+                    SlipRatio     = sr,
+                    SlipAngle     = frame.SlipAngleWheels     ?? default(WheelQuad),
+                    SuspTravel    = susp,
+                    SuspVel       = suspVel,
+                    PuddleDepth   = frame.PuddleDepthWheels   ?? default(WheelQuad),
+                    OnRumbleStrip = frame.OnRumbleStripWheels ?? default(WheelQuad),
+                    WheelSpin     = spin,
+                    WheelLock     = lockup,
+                    AccelHeave    = Math.Abs(frame.AccelerationHeave ?? 0.0),
+                    AccelSway     = Math.Abs(frame.AccelerationSway  ?? 0.0),
+                    AccelSurge    = Math.Abs(frame.AccelerationSurge ?? 0.0),
+                    // Surge is forward-positive (accel) / negative (braking).
+                    AccelPush     = Math.Max(frame.AccelerationSurge ?? 0.0, 0.0),
+                    AccelBrake    = Math.Max(-(frame.AccelerationSurge ?? 0.0), 0.0),
+                    SpeedKmh      = spdKmh,
+                    RoadTexFront  = texF,
+                    RoadTexRear   = texR,
+                    Throttle      = Clamp01(frame.Throttle01),
+                    RpmPct        = frame.MaxRpm > 1.0 ? Clamp01(frame.Rpms / frame.MaxRpm) : 0.0,
+                    SlipGrindFront = slipGrF,
+                    SlipGrindRear  = slipGrR,
+                };
+                _lastForzaWheelTicks = nowSusp;
+            }
+            else
+            {
+                // No per-wheel quads this frame. FH6 interleaves all-zero
+                // "keepalive" packets between real frames (see ForzaUdpTelemetry
+                // Source), so a single dataless frame is normal mid-drive --
+                // nulling _forzaWheels here would stutter the bass shakers to
+                // zero between every real packet. Instead HOLD the last good
+                // quads across a short gap and only decay to silence once the
+                // gap is real (source stopped / genuinely paused / car parked).
+                const double HoldSeconds = 0.35;
+                long now = Stopwatch.GetTimestamp();
+                bool haveHeld = _forzaWheels != null && _lastForzaWheelTicks != 0;
+                double gap = haveHeld
+                    ? (now - _lastForzaWheelTicks) / (double)Stopwatch.Frequency
+                    : double.MaxValue;
+                if (gap > HoldSeconds)
+                {
+                    _forzaWheels = null;
+                    _suspPrevTicks = 0;   // reset so the next Forza frame doesn't see a huge dt-gap velocity
+                }
+                // else: keep the last _forzaWheels so a lone empty packet can't
+                // chop the effects; the suspVel dt-guard (0.0005..0.2 s) already
+                // discards the stretched velocity on the first frame after a hold.
+            }
+
             // Universal collision derivation: if the source didn't populate
             // CollisionMagnitude (only PC2's opponent-collision signal does
             // directly), derive from a sudden three-axis accel spike.
@@ -2715,9 +3260,46 @@ namespace TrueforceForAll.Plugin
             _lastSpeedKmh = (float)frame.SpeedKmh;
             if (frame.SteeringAngle.HasValue)
             {
-                _lastSteerNorm = (float)frame.SteeringAngle.Value;
-                System.Threading.Interlocked.Exchange(ref _lastSteerTicks, Stopwatch.GetTimestamp());
+                float newSteer = (float)frame.SteeringAngle.Value;
+                long nowTicks = Stopwatch.GetTimestamp();
+
+                // Wheel angular velocity for the FFB damper: d(steer)/dt with the
+                // real frame interval, EMA-smoothed. Guard dt to a sane window so a
+                // hitch or the first frame can't spike a huge velocity.
+                if (_prevSteerVelTicks != 0)
+                {
+                    double dt = (nowTicks - _prevSteerVelTicks) / (double)Stopwatch.Frequency;
+                    if (dt > 0.0005 && dt < 0.5)
+                    {
+                        float instVel = (float)((newSteer - _prevSteerForVel) / dt);
+                        _steerVel += (instVel - _steerVel) * 0.3f;
+                    }
+                }
+                _prevSteerForVel  = newSteer;
+                _prevSteerVelTicks = nowTicks;
+
+                _lastSteerNorm = newSteer;
+                System.Threading.Interlocked.Exchange(ref _lastSteerTicks, nowTicks);
             }
+
+            // Cache the front slip angle for the FFB provider's slip-saturation
+            // reshaper (Forza populates it; other sources leave it null, so the
+            // stamp goes stale and the reshaper no-ops). Written here on the
+            // telemetry thread, read on the FFB thread.
+            if (frame.FrontSlipAngleRad.HasValue)
+            {
+                _lastFrontSlipAngle = (float)frame.FrontSlipAngleRad.Value;
+                System.Threading.Interlocked.Exchange(ref _lastSlipAngleTicks, Stopwatch.GetTimestamp());
+            }
+
+            // FFB-remodel capture: when armed (CAPTURE access code), log the
+            // assembled physics frame alongside the game's current tapped FFB
+            // target. Snapshot the field into a local so a concurrent toggle-off
+            // can't null it mid-call; a disposed log no-ops. Nothing happens when
+            // capture is off (the common case) beyond one null-check.
+            var cap = _captureLog;
+            if (cap != null)
+                cap.LogRow(in frame, _ffbTap?.TryGetFreshFfbTarget(_device?.FfbTargetMaxAgeMs ?? 10000));
 
             // The FFB tap's "force feedback should be flowing" hint is set from
             // IsSessionActive in DataUpdate (a continuous tick), not here, so it
@@ -2739,26 +3321,39 @@ namespace TrueforceForAll.Plugin
                 }
             }
 
-            // Rim rev/shift LEDs. Gated to iRacing (where MAIRA users lose
-            // native rev lights after disabling in-game Trueforce) and the
-            // opt-in setting. Independent HID++ channel; can't disturb FFB or
-            // the ep3 stream even when it shares the wheel with native FFB.
+            // Rim rev/shift LEDs. Independent HID++ channel; can't disturb our
+            // cur-based FFB or the ep3 stream even when it shares the wheel with
+            // a game's native PID. Two safe gates, each + the opt-in setting:
+            //   * iRacing + MAIRA live: there the FELT FFB is our cur passthrough,
+            //     so LED writes can't hurt it. (No-MAIRA iRacing renders the
+            //     native PID directly, which an LED write stalls ~1.5 s, so that
+            //     path stays suppressed.)
+            //   * Forza profile active: the felt FFB is ALWAYS our cur reshape
+            //     (Forza's PID is only sniffed, never rendered), so the LEDs are
+            //     free. We own the wheel (G HUB closed), so no LED-write contention
+            //     with G HUB either. Forza UDP doesn't compute RpmPercent, so we
+            //     derive a shift-light bar from Rpms/MaxRpm.
             if (_rpmLeds != null)
             {
-                // LEDs are only SAFE when there is no PID on the wheel's HID++
-                // pipe, i.e. MAIRA passthrough is live (MAIRA publishing to
-                // shared memory, PID suppressed). In the no-MAIRA iRacing path
-                // (Trueforce disabled in app.ini) iRacing sends PID and an LED
-                // write stalls FFB ~1.5 s, so auto-suppress LEDs there. The
-                // setting can be on; it just can't fight FFB.
+                bool ledsOn   = Settings?.RpmLedsEnabled ?? false;
                 bool mairaLive = _mairaIpc != null && _mairaIpc.IsOpen;
-                bool gate = (Settings?.RpmLedsEnabled ?? false)
+                bool iracingGate = ledsOn
                             && string.Equals(_activeGame, "IRacing", StringComparison.Ordinal)
                             && mairaLive;
+                bool forzaGate = ledsOn && _forzaFfbProfileEnabled;
+
+                double pct   = frame.RpmPercent;
+                bool   redline = frame.RedlineReached;
+                if (forzaGate)
+                {
+                    pct = ForzaRevBar(frame.Rpms, frame.MaxRpm);
+                    redline = pct >= 0.995;   // UDP has no redline flag; flash at the top
+                }
+
                 try
                 {
-                    _rpmLeds.OnFrame(frame.RpmPercent, frame.Rpms, frame.MaxRpm,
-                                     frame.RedlineReached, gate);
+                    _rpmLeds.OnFrame(pct, frame.Rpms, frame.MaxRpm,
+                                     redline, iracingGate || forzaGate);
                 }
                 catch (Exception ex)
                 {
@@ -2787,6 +3382,83 @@ namespace TrueforceForAll.Plugin
                 }
             }
             SimHub.Logging.Current.Info("[Trueforce] Telemetry stalled; silenced sustained effects.");
+        }
+
+        // Map Forza's raw RPM to a 0..1 shift-light bar. Forza UDP exposes no
+        // idle or redline, so light only the upper rev band: dark below
+        // _pForzaLedOnset of MaxRpm, filling to full near the limiter. Keeps the
+        // rim dark at idle/cruise and sweeping where a shift light is useful.
+        private double ForzaRevBar(double rpm, double maxRpm)
+        {
+            if (maxRpm <= 1.0) return 0.0;
+            double onset = _pForzaLedOnset;
+            double f = rpm / maxRpm;
+            if (f <= onset) return 0.0;
+            double bar = (f - onset) / (1.0 - onset);
+            if (bar < 0.0) bar = 0.0; else if (bar > 1.0) bar = 1.0;
+            return bar;
+        }
+
+        /// <summary>Expose Forza's per-wheel tire/road channels as SimHub
+        /// properties so tactile / bass-shaker setups (ShakeIt) can bind real
+        /// per-wheel signals that SimHub's generic Forza data doesn't surface.
+        /// Each channel publishes .FL/.FR/.RL/.RR plus .Front/.Rear axle
+        /// averages. Registered once in Init; getters read the latest atomic
+        /// snapshot and report 0 when not in Forza.</summary>
+        private void RegisterForzaWheelProperties()
+        {
+            AttachWheelQuad("Forza.SurfaceRumble",     w => w.SurfaceRumble);
+            AttachWheelQuad("Forza.CombinedSlip",      w => w.CombinedSlip);
+            AttachWheelQuad("Forza.SlipRatio",         w => w.SlipRatio);
+            AttachWheelQuad("Forza.SlipAngle",         w => w.SlipAngle);
+            AttachWheelQuad("Forza.SuspTravelMeters",  w => w.SuspTravel);
+            AttachWheelQuad("Forza.SuspVel",           w => w.SuspVel);
+            AttachWheelQuad("Forza.PuddleDepth",       w => w.PuddleDepth);
+            AttachWheelQuad("Forza.OnRumbleStrip",     w => w.OnRumbleStrip);
+            AttachWheelQuad("Forza.WheelSpin",         w => w.WheelSpin);
+            AttachWheelQuad("Forza.WheelLock",         w => w.WheelLock);
+
+            // Chassis g-forces (body movement / weight transfer / impacts),
+            // m/s². Heave = vertical (bumps/landings), Sway = lateral (cornering
+            // load), Surge = longitudinal (accel/brake shove). Scalars, not quads.
+            this.AttachDelegate("Forza.Accel.Heave", () => { var w = _forzaWheels; return w == null ? 0.0 : w.AccelHeave; });
+            this.AttachDelegate("Forza.Accel.Sway",  () => { var w = _forzaWheels; return w == null ? 0.0 : w.AccelSway; });
+            this.AttachDelegate("Forza.Accel.Surge", () => { var w = _forzaWheels; return w == null ? 0.0 : w.AccelSurge; });
+            // Sign-split longitudinal load: Push = forward accel (rear squat),
+            // Brake = deceleration (front dive). For 2-zone front/rear shakers.
+            this.AttachDelegate("Forza.Accel.Push",  () => { var w = _forzaWheels; return w == null ? 0.0 : w.AccelPush; });
+            this.AttachDelegate("Forza.Accel.Brake", () => { var w = _forzaWheels; return w == null ? 0.0 : w.AccelBrake; });
+
+            // Chassis speed + the purpose-built per-axle road-texture envelope
+            // (speed-hum + SurfaceRumble boost, 0..1). RoadTexture is the channel
+            // to drive the road-feel layer through a NOISE output.
+            this.AttachDelegate("Forza.SpeedKmh",        () => { var w = _forzaWheels; return w == null ? 0.0 : w.SpeedKmh; });
+            this.AttachDelegate("Forza.RoadTexture.Front", () => { var w = _forzaWheels; return w == null ? 0.0 : w.RoadTexFront; });
+            this.AttachDelegate("Forza.RoadTexture.Rear",  () => { var w = _forzaWheels; return w == null ? 0.0 : w.RoadTexRear; });
+
+            // Engine layer inputs. RpmPct (0..1) drives the rumble frequency
+            // (idle->redline); Throttle (0..1) and RpmPct its intensity.
+            this.AttachDelegate("Forza.Throttle", () => { var w = _forzaWheels; return w == null ? 0.0 : w.Throttle; });
+            this.AttachDelegate("Forza.RpmPct",   () => { var w = _forzaWheels; return w == null ? 0.0 : w.RpmPct; });
+
+            // Speed-weighted per-axle slip-grind (grip loss). The slide/scrub layer.
+            this.AttachDelegate("Forza.SlipGrind.Front", () => { var w = _forzaWheels; return w == null ? 0.0 : w.SlipGrindFront; });
+            this.AttachDelegate("Forza.SlipGrind.Rear",  () => { var w = _forzaWheels; return w == null ? 0.0 : w.SlipGrindRear; });
+        }
+
+        private static double Clamp01(double v) => v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+
+        // Register .FL/.FR/.RL/.RR + .Front/.Rear delegates for one per-wheel
+        // channel. The getters snapshot the volatile reference once per call so
+        // a concurrent swap can't tear, and return 0 when no Forza data is live.
+        private void AttachWheelQuad(string baseName, Func<ForzaWheelTelemetry, WheelQuad> sel)
+        {
+            this.AttachDelegate(baseName + ".FL", () => { var w = _forzaWheels; return w == null ? 0.0 : sel(w).FrontLeft; });
+            this.AttachDelegate(baseName + ".FR", () => { var w = _forzaWheels; return w == null ? 0.0 : sel(w).FrontRight; });
+            this.AttachDelegate(baseName + ".RL", () => { var w = _forzaWheels; return w == null ? 0.0 : sel(w).RearLeft; });
+            this.AttachDelegate(baseName + ".RR", () => { var w = _forzaWheels; return w == null ? 0.0 : sel(w).RearRight; });
+            this.AttachDelegate(baseName + ".Front", () => { var w = _forzaWheels; return w == null ? 0.0 : 0.5 * (sel(w).FrontLeft + sel(w).FrontRight); });
+            this.AttachDelegate(baseName + ".Rear",  () => { var w = _forzaWheels; return w == null ? 0.0 : 0.5 * (sel(w).RearLeft + sel(w).RearRight); });
         }
 
         /// <summary>Run the simulated rev/shift sweep on the rim LEDs (settings
@@ -3038,6 +3710,406 @@ namespace TrueforceForAll.Plugin
             return false;
         }
 
+        /// <summary>Toggle the aligned telemetry + game-FFB capture log (CAPTURE
+        /// access code). On: opens a timestamped CSV under Documents\TrueforceForAll
+        /// and DispatchFrame logs one row per telemetry frame with the game's
+        /// tapped FFB target, the dataset for offline FFB remodeling. Off: closes
+        /// the file. Returns a status line for the access-code UI. Pure
+        /// observation, no force is produced, safe to run while driving.</summary>
+        public string ToggleFfbCapture()
+        {
+            var existing = _captureLog;
+            if (existing != null)
+            {
+                _captureLog = null;   // DispatchFrame stops logging on its next frame
+                long rows = existing.RowsWritten;
+                string donePath = existing.Path;
+                try { existing.Dispose(); } catch { }
+                return $"FFB capture stopped: {rows} rows -> {donePath}";
+            }
+
+            try
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "TrueforceForAll");
+                string path = System.IO.Path.Combine(dir,
+                    "ffb_capture_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
+                _captureLog = new FfbCaptureLog(path, m => SimHub.Logging.Current.Info("[Trueforce] " + m));
+                return $"FFB capture started -> {path}  (drive, then type CAPTURE again to stop).";
+            }
+            catch (Exception ex)
+            {
+                return "FFB capture failed to start: " + ex.Message;
+            }
+        }
+
+        /// <summary>Fade the game's FFB toward a floor as speed approaches zero
+        /// (Forza emits a rail-to-rail oscillating force at a standstill that no
+        /// output damper can fix; killing it at the source is the cure). Only
+        /// active with the Forza profile on and below LowSpeedFadeKmh. Runs before
+        /// the stationary spring so the spring can still provide clean centering
+        /// from the faded-quiet force if configured. FFB thread; cheap.</summary>
+        private short? ApplyLowSpeedFade(short? target)
+        {
+            if (!_forzaFfbProfileEnabled || !target.HasValue) return target;
+            float fadeKmh = _pLowSpeedFadeKmh;
+            if (fadeKmh <= 0f) return target;
+            float speed = _lastSpeedKmh;
+            if (speed >= fadeKmh) return target;
+
+            // Clamp the ratio to [0,1] so a negative speed (reverse) can never
+            // flip the force sign (which would push AWAY from center = runaway).
+            float t = speed / fadeKmh;
+            if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
+            float floor = _pLowSpeedFadeFloor;
+            float f = floor + (1f - floor) * t;   // floor at 0 km/h, 1.0 at fadeKmh
+            int v = (int)System.Math.Round(target.Value * f);
+            if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+            return (short)v;
+        }
+
+        /// <summary>Stamp the high-rate FFB trace (no-op when not armed). Called
+        /// from the provider thread with the three chain stages; reads steer and
+        /// the physical wheel position for phase analysis.</summary>
+        private void TraceFfb(short? rawTap, short? afterSpring, short? finalOut)
+        {
+            var trace = _ffbTrace;
+            if (trace == null) return;
+            var sr = _steeringReader;
+            float phys = (sr != null && sr.LastUpdateTicks != 0) ? sr.SteerNorm : float.NaN;
+            trace.Record(
+                rawTap.HasValue ? (int?)rawTap.Value : null,
+                afterSpring.HasValue ? (int?)afterSpring.Value : null,
+                finalOut.HasValue ? (int?)finalOut.Value : null,
+                _lastSteerNorm, phys, _steerVel, _lastSpeedKmh);
+        }
+
+        /// <summary>Toggle the high-rate FFB signal-chain trace (TRACE access
+        /// code). On: starts recording every provider tick into a ring buffer
+        /// (~30 s window). Off: dumps the captured window to a CSV under
+        /// Documents\TrueforceForAll for offline analysis of the spazz/oscillation.
+        /// Returns a status line for the access-code UI.</summary>
+        public string ToggleFfbTrace()
+        {
+            var existing = _ffbTrace;
+            if (existing != null)
+            {
+                _ffbTrace = null;   // provider stops recording on its next tick
+                try
+                {
+                    string dir = System.IO.Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                        "TrueforceForAll");
+                    string path = System.IO.Path.Combine(dir,
+                        "ffb_trace_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
+                    int rows = existing.Dump(path);
+                    return $"FFB trace stopped: {rows} samples -> {path}";
+                }
+                catch (Exception ex)
+                {
+                    return "FFB trace failed to write: " + ex.Message;
+                }
+            }
+
+            // ~30 s at the 1 kHz provider cap (32768 pow2 slots); the ring just
+            // keeps the most recent window if the trace runs longer.
+            _ffbTrace = new FfbTrace(32768);
+            return "FFB trace started (recording every FFB tick). Reproduce the spazz, then type TRACE again to save the CSV.";
+        }
+
+        // Apply the Forza slip-saturation reshape to a pass-through FFB target,
+        // when the profile is on AND a fresh slip angle is available (Forza
+        // only; a stale / non-Forza stamp passes the force through untouched).
+        // The reshaper only attenuates (factor <= 1), so this can never grow the
+        // force the game already sent. Runs on the FFB thread at ~1 kHz; cheap.
+        private short? MaybeReshapeFfb(short? target)
+        {
+            if (!_forzaFfbProfileEnabled || !target.HasValue) return target;
+            double v = target.Value;
+
+            // 1) Slip-saturation reshape (needs a fresh slip angle; skipped when
+            //    stale / non-Forza). Smooth the FACTOR, not the force, so the
+            //    noisy ~140 Hz slip-angle signal can't step the force into jitter.
+            if (v != 0.0)
+            {
+                long stamp = System.Threading.Interlocked.Read(ref _lastSlipAngleTicks);
+                if (stamp != 0)
+                {
+                    long ageMs = (Stopwatch.GetTimestamp() - stamp) * 1000L / Stopwatch.Frequency;
+                    if (ageMs <= 200)
+                    {
+                        double rawFactor = _satShaper.DropFactor(_lastFrontSlipAngle);
+                        _smoothedDropFactor += (float)(rawFactor - _smoothedDropFactor) * _pSlideBlend;
+                        v *= _smoothedDropFactor;
+                    }
+                }
+            }
+
+            // 2) Noise gate + soft-knee low-force boost (WEIGHT). Optional gate maps
+            //    forces below its fraction to zero (rescaled, no step). Then a gamma
+            //    boost (gamma < 1) lifts small forces so the wheel feels heavy at low
+            //    load too. The bare gamma curve has UNBOUNDED gain as force -> 0
+            //    (slope = gamma*mag^(gamma-1) -> inf), so near center it amplifies
+            //    Forza's noise into self-oscillation no damper can catch. The soft
+            //    knee fixes that: below |force| = KNEE, replace the steep gamma tail
+            //    with the straight line from the origin through the gamma curve's
+            //    value at the knee. That caps the center gain at KNEE^(gamma-1)
+            //    (finite) while leaving the curve ABOVE the knee — the cornering
+            //    range Andrew tuned — byte-identical. Continuous at the knee.
+            if (v != 0.0 && (_pWeightGamma < 0.999f || _pNoiseGate > 0f))
+            {
+                double sign = v < 0 ? -1.0 : 1.0;
+                double mag  = System.Math.Abs(v) / 32767.0;
+                if (_pNoiseGate > 0f)
+                {
+                    if (mag <= _pNoiseGate) mag = 0.0;
+                    else mag = (mag - _pNoiseGate) / (1.0 - _pNoiseGate);
+                }
+                if (_pWeightGamma < 0.999f && mag > 0.0)
+                {
+                    double knee = _pWeightKnee;
+                    if (knee > 0.0 && mag < knee)
+                        mag = mag * System.Math.Pow(knee, _pWeightGamma - 1.0); // linear, capped center gain
+                    else
+                        mag = System.Math.Pow(mag, _pWeightGamma);
+                }
+                v = sign * mag * 32767.0;
+            }
+
+            // 3) Centering "fight" (CENTER). Add a directional force toward centre
+            //    proportional to steering lock, so the wheel resists turning even
+            //    when the game's load-based force is light, this is the left/right
+            //    feel driven through the Trueforce cur channel. Same sign
+            //    convention as the stationary spring; a negative CENTER flips the
+            //    direction if Forza's steer sign is reversed on this wheel.
+            if (_pCenterGain != 0f)
+            {
+                float steer = _lastSteerNorm;
+                if (steer > 1f) steer = 1f; else if (steer < -1f) steer = -1f;
+                float dir = steer > 0f ? 1f : -1f;
+                v += _pCenterGain * System.Math.Abs(steer) * dir * 32767.0;
+            }
+
+            // 4) Velocity damper. Adds a torque opposing wheel motion so the
+            //    amplified centering force can't ring. Driven by the PHYSICAL
+            //    wheel velocity (HID steering reader, ~report-rate, minimal lag)
+            //    rather than Forza's 60 Hz EMA-smoothed telemetry steer, because
+            //    the let-go oscillation is a fast physical wheel swing a lagged
+            //    velocity can't catch. Gated FIRMER near center (where the WEIGHT
+            //    gamma curve's small-signal gain peaks and the wheel rings when
+            //    let go) and tapered to its base value as you turn in, so corner
+            //    feel is untouched. SIGN: a hot-lap trace (2026-06-27) proved
+            //    Forza's convention is physical-torque ∝ -(FFB value), and the
+            //    physical steer shares the game-steer sign (corr 0.999), so a
+            //    force that OPPOSES velocity is +Kd*vel (the original `-=` was
+            //    anti-damping and grew the oscillation). Clamped to half scale.
+            if (_pDamperGain != 0f)
+            {
+                // Prefer the physical wheel velocity; fall back to the telemetry
+                // velocity if the HID reader is absent or stale.
+                float vel = _steerVel;
+                var sr = _steeringReader;
+                if (sr != null)
+                {
+                    long t = sr.LastUpdateTicks;
+                    if (t != 0)
+                    {
+                        if (t != _physVelPrevTicks)
+                        {
+                            float ps = sr.SteerNorm;
+                            if (_physVelPrevTicks != 0)
+                            {
+                                double pdt = (t - _physVelPrevTicks) / (double)Stopwatch.Frequency;
+                                if (pdt > 0.0002 && pdt < 0.05)
+                                {
+                                    float inst = (float)((ps - _physVelPrevSteer) / pdt);
+                                    _physWheelVel += (inst - _physWheelVel) * 0.5f; // light EMA
+                                }
+                            }
+                            _physVelPrevSteer = ps;
+                            _physVelPrevTicks = t;
+                        }
+                        // Use physical velocity only while fresh; if the wheel
+                        // stops streaming reports, zero it so a stale velocity
+                        // can't leave a constant offset torque on the wheel.
+                        if (Stopwatch.GetTimestamp() - t <= SteerMaxAgeTicks) vel = _physWheelVel;
+                        else _physWheelVel = 0f;
+                    }
+                }
+
+                // Center gate: (1 + DAMPCEN) at dead center, smoothstep down to
+                // 1.0 by DAMPWID of lock. taper = 1 at center, 0 beyond the width.
+                float gate = 1f;
+                if (_pDamperCenterBoost > 0f && _pDamperCenterWidth > 0f)
+                {
+                    float absSteer = _lastSteerNorm; if (absSteer < 0f) absSteer = -absSteer;
+                    float u = absSteer / _pDamperCenterWidth; if (u > 1f) u = 1f;
+                    float taper = 1f - (u * u * (3f - 2f * u));
+                    gate = 1f + _pDamperCenterBoost * taper;
+                }
+
+                double damp = _pDamperGain * gate * vel * 32767.0;
+                if (damp > 16383.0) damp = 16383.0;
+                else if (damp < -16383.0) damp = -16383.0;
+                v += damp;
+            }
+
+            if (v > short.MaxValue) v = short.MaxValue;
+            else if (v < short.MinValue) v = short.MinValue;
+            return (short)System.Math.Round(v);
+        }
+
+        /// <summary>Toggle the experimental Forza FFB profile (FORZAFFB access
+        /// code): the slip-saturation reshaper plus Forza-tuned smoothing and
+        /// spike taming, for A/B against raw Forza force. On: snapshots the
+        /// user's current FFB-filter settings and applies the profile. Off:
+        /// restores them exactly. Returns a status line for the access-code UI.
+        /// The reshaper only lightens force, so this is safe to flip while
+        /// driving (wheel free to move, as always).</summary>
+        public string ToggleForzaFfbProfile()
+        {
+            if (_device == null) return "FFB profile unavailable (wheel not initialized).";
+
+            if (_forzaFfbProfileEnabled)
+            {
+                _forzaFfbProfileEnabled = false;
+                if (_forzaFfbSaved)
+                {
+                    _device.FfbSmoothTimeConstantMs = _savedSmoothMs;
+                    _device.FfbSpikeTamingEnabled   = _savedSpikeEnabled;
+                    _device.FfbSpikeUseSlewLimiter  = _savedSpikeSlew;
+                    _device.FfbSpikeMaxLsbPerMs     = _savedSpikeCap;
+                    _device.FfbScale                = _savedFfbScale;
+                    _device.FfbBandSplitEnabled     = _savedBandSplit;
+                    _device.FfbTextureGain          = _savedTextureGain;
+                    _device.FfbTextureCutoffMs      = _savedTextureCutoff;
+                }
+                return "Forza FFB profile OFF (raw Forza force + your saved FFB settings restored).";
+            }
+
+            // Snapshot the user's settings so toggling off is a clean restore.
+            _savedSmoothMs      = _device.FfbSmoothTimeConstantMs;
+            _savedSpikeEnabled  = _device.FfbSpikeTamingEnabled;
+            _savedSpikeSlew     = _device.FfbSpikeUseSlewLimiter;
+            _savedSpikeCap      = _device.FfbSpikeMaxLsbPerMs;
+            _savedFfbScale      = _device.FfbScale;
+            _savedBandSplit     = _device.FfbBandSplitEnabled;
+            _savedTextureGain   = _device.FfbTextureGain;
+            _savedTextureCutoff = _device.FfbTextureCutoffMs;
+            _forzaFfbSaved      = true;
+
+            // Band-split: route Forza's high-frequency road texture out of the
+            // steering force and into the Trueforce window (rumble), so cur stays
+            // smooth/heavy and the jitter becomes road feel. The split's own LPF
+            // smooths cur, so the extra IIR smoothing is dropped (it would only
+            // add lag); the slew limiter stays as a safety net for big jolts. The
+            // 1.7x master gain gives the wheel the weight + turn-in bite it needs;
+            // the reshaper still lightens slides on top.
+            _device.FfbBandSplitEnabled     = true;
+            _device.FfbTextureGain          = _pTextureGain;
+            _device.FfbTextureCutoffMs      = _pTextureCutoffMs;
+            _device.FfbSmoothTimeConstantMs = 0.0f;
+            _device.FfbSpikeTamingEnabled   = true;
+            _device.FfbSpikeUseSlewLimiter  = true;
+            _device.FfbSpikeMaxLsbPerMs     = 2200f;
+            _device.FfbScale                = _savedFfbScale * _pMasterGain;
+            _device.ResetFfbFilters();   // start the split LPF clean
+            _smoothedDropFactor = 1f;    // start the reshape ramp from full force
+            _forzaFfbProfileEnabled = true;
+
+            return $"Forza FFB profile ON: {_device.FfbScale / _savedFfbScale:0.0}x gain + band-split " +
+                   $"(road texture -> Trueforce rumble, cutoff {_device.FfbTextureCutoffMs:0} ms) + slip-saturation " +
+                   $"reshape (floor {_satShaper.DropFloor:0.00}). Wheel should go smooth+heavy, road feel moves to " +
+                   "rumble. Type FORZAFFB again to A/B against raw.";
+        }
+
+        /// <summary>Live-set one Forza FFB profile parameter from the "NAME value"
+        /// access codes (GAIN / TEX / CUT / FLOOR / PEAK / SMOOTH / SLEW). Applies
+        /// immediately, the FFB and stream threads read these every tick, and
+        /// persists across FORZAFFB toggles. Values are clamped to sane ranges.
+        /// Returns a human-readable status of what was set.</summary>
+        public string SetForzaFfbParam(string name, float value)
+        {
+            if (_device == null) return "wheel not initialized";
+            float C(float v, float lo, float hi) => v < lo ? lo : (v > hi ? hi : v);
+            switch ((name ?? string.Empty).ToUpperInvariant())
+            {
+                case "GAIN":
+                    _pMasterGain = C(value, 0.1f, 8f);
+                    if (_forzaFfbProfileEnabled) _device.FfbScale = _savedFfbScale * _pMasterGain;
+                    return $"master gain = {_pMasterGain:0.00}x";
+                case "TEX":
+                    _pTextureGain = C(value, 0f, 4f);
+                    _device.FfbTextureGain = _pTextureGain;
+                    return $"road-rumble (texture) gain = {_pTextureGain:0.00}";
+                case "CUT":
+                    _pTextureCutoffMs = C(value, 1f, 100f);
+                    _device.FfbTextureCutoffMs = _pTextureCutoffMs;
+                    return $"band-split cutoff = {_pTextureCutoffMs:0.0} ms (higher = more road feel to rumble)";
+                case "FLOOR":
+                    _satShaper.DropFloor = C(value, 0f, 1f);
+                    return $"slide drop floor = {_satShaper.DropFloor:0.00} (lower = lighter in slides)";
+                case "PEAK":
+                    _satShaper.PeakSlipAngleRad = C(value, 0.02f, 0.30f);
+                    return $"reshape peak = {_satShaper.PeakSlipAngleRad:0.00} rad";
+                case "SMOOTH":
+                    _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);
+                    return $"cur smoothing = {_device.FfbSmoothTimeConstantMs:0.0} ms";
+                case "SLEW":
+                    _device.FfbSpikeMaxLsbPerMs = C(value, 100f, 10000f);
+                    return $"slew cap = {_device.FfbSpikeMaxLsbPerMs:0} LSB/ms";
+                case "WEIGHT":
+                    _pWeightGamma = C(value, 0.4f, 1f);
+                    return $"low-load weight = {_pWeightGamma:0.00} (lower = heavier at low load; 1 = off)";
+                case "CENTER":
+                    _pCenterGain = C(value, -0.5f, 0.5f);
+                    return $"centering 'fight' = {_pCenterGain:0.00} (0 = off; flip the sign if it pulls the wrong way)";
+                case "DAMP":
+                    _pDamperGain = C(value, 0f, 1f);
+                    return $"velocity damper = {_pDamperGain:0.00} (higher = more resistance to fast turns; kills wiggle; 0 = off)";
+                case "DAMPCEN":
+                    _pDamperCenterBoost = C(value, 0f, 4f);
+                    return $"damper center boost = {_pDamperCenterBoost:0.00} (extra damping at center; kills on-center snap/let-go ring; 0 = uniform)";
+                case "DAMPWID":
+                    _pDamperCenterWidth = C(value, 0.02f, 0.6f);
+                    return $"damper center width = {_pDamperCenterWidth:0.00} of lock (how far from center the boost reaches; smaller = tighter to center)";
+                case "LEDS":
+                {
+                    bool on = value >= 0.5f;
+                    if (Settings != null) { Settings.RpmLedsEnabled = on; PersistSettings(); }
+                    if (!on) TurnOffRpmLeds();
+                    return $"Forza rim rev-LEDs {(on ? "ON" : "OFF")} (drives the wheel's LED bar from RPM; needs the Forza FFB profile active)";
+                }
+                case "LEDONSET":
+                    _pForzaLedOnset = C(value, 0.2f, 0.95f);
+                    return $"Forza rev-LED onset = {_pForzaLedOnset:0.00} of max RPM (higher = LEDs light later / nearer redline)";
+                case "GATE":
+                    _pNoiseGate = C(value, 0f, 0.2f);
+                    return $"center noise gate = {_pNoiseGate:0.000} of full scale (higher = more center fuzz removed; pairs with low WEIGHT; 0 = off)";
+                case "SLIDE":
+                    _pSlideBlend = C(value, 0.005f, 0.3f);
+                    return $"slide transition rate = {_pSlideBlend:0.000} (lower = softer, less snap into/out of a slide)";
+                case "KNEE":
+                    _pWeightKnee = C(value, 0f, 0.5f);
+                    return $"weight knee = {_pWeightKnee:0.00} (higher = calmer center / less buck; lower = livelier; caps center gain so WEIGHT can't self-oscillate)";
+                case "SDAMP":
+                    _pSpringDamp = C(value, 0f, 0.5f);
+                    return $"parked-spring damper = {_pSpringDamp:0.000} (higher = less wheel ring when you tug it at a stop; 0 = off)";
+                case "LOWKMH":
+                    _pLowSpeedFadeKmh = C(value, 0f, 30f);
+                    return $"low-speed FFB fade below {_pLowSpeedFadeKmh:0.0} km/h (fades out Forza's standstill spazz; 0 = off)";
+                case "LOWMIN":
+                    _pLowSpeedFadeFloor = C(value, 0f, 1f);
+                    return $"standstill force floor = {_pLowSpeedFadeFloor:0.00} (force multiplier at a dead stop; 0 = wheel goes free, higher = more residual force/spazz)";
+                case "FULL":
+                    _satShaper.FullSlipAngleRad = C(value, 0.20f, 0.60f);
+                    return $"full-slide slip angle = {_satShaper.FullSlipAngleRad:0.00} rad (higher = lightening spreads over a wider slide)";
+                default:
+                    return $"unknown FFB param '{name}' (try GAIN/TEX/CUT/FLOOR/PEAK/FULL/WEIGHT/KNEE/CENTER/DAMP/SDAMP/LOWKMH/LOWMIN/GATE/SLIDE/SMOOTH/SLEW)";
+            }
+        }
+
         /// <summary>Save current Settings to SimHub's common-settings store.
         /// UI code calls this after touching settings outside the on-the-fly
         /// path (e.g., persisting SharingAuthor from the export-info dialog).</summary>
@@ -3056,7 +4128,9 @@ namespace TrueforceForAll.Plugin
 
         /// <summary>True when the rim rev-LED + MAIRA section should be
         /// visible. iRacing-only: that is the sole game where the LEDs
-        /// (and the MAIRA passthrough that makes them safe) apply.</summary>
+        /// (and the MAIRA passthrough that makes them safe) apply. Forza
+        /// rev-LEDs are driven via access codes (LEDTEST / LEDS / LEDONSET)
+        /// during this tuning phase, so they don't need the iRacing-worded UI.</summary>
         public bool ShouldShowRpmLedSection =>
             string.Equals(_activeGame, "IRacing", StringComparison.Ordinal);
 

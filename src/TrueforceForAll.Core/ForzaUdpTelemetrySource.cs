@@ -98,8 +98,11 @@ namespace TrueforceForAll.Core
         private const int OFF_NORM_SUSP_FL       = 68;
         private const int OFF_TIRE_SLIP_RATIO_FL = 84;
         private const int OFF_ON_RUMBLE_STRIP_FL = 116;
+        private const int OFF_WHEEL_IN_PUDDLE_FL = 132;  // WheelInPuddleDepth[4], 0..1
         private const int OFF_SURFACE_RUMBLE_FL  = 148;
+        private const int OFF_TIRE_SLIP_ANGLE_FL = 164;  // TireSlipAngle[4], radians, signed
         private const int OFF_TIRE_COMBINED_FL   = 180;
+        private const int OFF_SUSP_TRAVEL_M_FL   = 196;  // SuspensionTravelMeters[4]
         private const int OFF_CAR_ORDINAL        = 212;
         private const int OFF_NUM_CYLINDERS      = 228;
         // Horizon Dash offsets (Sled + 12 bytes of unknowns at 232..243).
@@ -167,6 +170,7 @@ namespace TrueforceForAll.Core
         /// settings panel to confirm the user has the port wired up correctly.</summary>
         public long PacketsReceived => _packetsReceived;
         private long _packetsReceived;
+        private long _lastParseDiagTicks;   // throttles the [Forza-parse] raw dump
 
         /// <summary>Number of packets successfully forwarded to the secondary
         /// destination since Start(). Stays at 0 when no forward target was
@@ -318,6 +322,24 @@ namespace TrueforceForAll.Core
             int isRaceOn   = ReadInt32(buf,  OFF_IS_RACE_ON);
             float maxRpm   = ReadFloat(buf,  OFF_ENGINE_MAX_RPM);
             float curRpm   = ReadFloat(buf,  OFF_CURRENT_RPM);
+
+            // DIAGNOSTIC: throttled raw dump to crack the FH6 packet layout.
+            // If curRpm/maxRpm look sane while driving, the sled offsets are
+            // right and raceOn@0 is a real game state (FH6 may zero it in
+            // free-roam); if they're garbage, the whole layout shifted.
+            {
+                long pdnow = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (pdnow - _lastParseDiagTicks > System.Diagnostics.Stopwatch.Frequency * 2)
+                {
+                    _lastParseDiagTicks = pdnow;
+                    float spd256 = len >= 260 ? ReadFloat(buf, 256) : -1f;
+                    float spd244 = len >= 248 ? ReadFloat(buf, 244) : -1f;
+                    var sb = new System.Text.StringBuilder();
+                    for (int k = 0; k < Math.Min(len, 24); k++) sb.Append(buf[k].ToString("X2"));
+                    Log($"[Forza-parse] len={len} raceOn@0={isRaceOn} maxRpm@8={maxRpm:F0} curRpm@16={curRpm:F0} spd@256={spd256:F1} spd@244={spd244:F1} head24={sb}");
+                }
+            }
+
             float accelY   = ReadFloat(buf,  OFF_ACCEL_Y);
             float accelX   = ReadFloat(buf,  OFF_ACCEL_X);
             float accelZ   = ReadFloat(buf,  OFF_ACCEL_Z);
@@ -342,6 +364,36 @@ namespace TrueforceForAll.Core
             float cmbFR = ReadFloat(buf, OFF_TIRE_COMBINED_FL + 4);
             float cmbRL = ReadFloat(buf, OFF_TIRE_COMBINED_FL + 8);
             float cmbRR = ReadFloat(buf, OFF_TIRE_COMBINED_FL + 12);
+
+            // SAT-model inputs. Both live inside the Sled (offsets < 232), so
+            // they're present in EVERY Forza packet, Sled-only included, unlike
+            // the Dash steering field. Slip angle is signed radians; suspension
+            // travel is meters (a vertical-load proxy). All four wheels are read
+            // (the SAT model uses the front pair; the per-wheel quads below
+            // surface the full set for tactile output).
+            float saFL = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 0);
+            float saFR = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 4);
+            float saRL = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 8);
+            float saRR = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 12);
+            float stmFL = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 0);
+            float stmFR = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 4);
+            float stmRL = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 8);
+            float stmRR = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 12);
+            double frontSlipAngle   = 0.5 * (saFL + saFR);   // signed, radians
+            double frontSuspTravelM = 0.5 * (stmFL + stmFR);
+
+            // Per-wheel tire/road channels surfaced for bass-shaker / tactile
+            // output (SimHub's StatusDataBase doesn't expose these). Slip ratio
+            // (longitudinal wheelspin/lockup) and puddle depth aren't read for
+            // any other purpose, so they're parsed here.
+            float srrFL = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 0);
+            float srrFR = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 4);
+            float srrRL = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 8);
+            float srrRR = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 12);
+            float pudFL = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 0);
+            float pudFR = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 4);
+            float pudRL = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 8);
+            float pudRR = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 12);
 
             int numCyl  = ReadInt32(buf, OFF_NUM_CYLINDERS);
             int carOrd  = ReadInt32(buf, OFF_CAR_ORDINAL);
@@ -407,13 +459,23 @@ namespace TrueforceForAll.Core
             // needed here, unlike AC's wheelSlip path which gets cars in g).
             const double RadToDeg = 180.0 / Math.PI;
 
-            // When paused / in menu (IsRaceOn=0), Forza often keeps the last
-            // captured frame's payload frozen. Returning those values would
-            // hold engine pulse + slip effects at their last-known intensity
-            // until the user resumed. Zero the volatile channels instead so
-            // effects decay cleanly. Static-ish fields (NumCylinders,
-            // EngineMaxRpm) remain so we don't lose the auto-detect on pause.
-            if (!raceOn)
+            // FH6 interleaves all-zero "keepalive" packets between real frames:
+            // IsRaceOn=0 with the ENTIRE payload zeroed (EngineMaxRpm@8 == 0).
+            // Earlier builds treated ANY IsRaceOn=0 as "silence everything", so
+            // those empties wiped the per-wheel tactile data several times a
+            // second while driving and the bass-shaker effects never sustained
+            // (the live diag literally caught spin.R=0.156 one frame, null the
+            // next). So gate silence on a genuinely-empty packet (maxRpm==0),
+            // NOT on IsRaceOn. Any packet carrying real physics flows through
+            // the full data path below regardless of the flag -- which also
+            // makes free-roam and replays work (FH6 reports IsRaceOn=0 there
+            // even while the car is moving with valid physics). A true pause /
+            // menu either streams these empties or a frozen stationary frame
+            // whose surface/slip channels are ~0, so nothing buzzes when you're
+            // not driving. The consumer (DispatchFrame) holds the last good
+            // quads across a lone empty and decays to silence on a real gap.
+            bool emptyKeepalive = maxRpm <= 0f;
+            if (emptyKeepalive)
             {
                 return new TelemetryFrame
                 {
@@ -423,12 +485,10 @@ namespace TrueforceForAll.Core
                     SpeedKmh   = 0,
                     Gear       = "N",
                     NumCylinders = numCyl > 0 ? numCyl : (int?)null,
-                    // Surface / grip signals zeroed; effects silence. Steering is
-                    // intentionally NOT reported here: when IsRaceOn=0 Forza zeros
-                    // the steering value anyway, and the stationary spring detects
-                    // this paused state (authoritative IsRaceOn) and switches to
-                    // the wheel's physical position instead, so leaving it null is
-                    // correct and avoids feeding the spring a misleading 0.
+                    // All tactile quads left null. Steering intentionally not
+                    // reported: an empty packet zeros it anyway and the
+                    // stationary spring falls back to the wheel's physical
+                    // position, so a null avoids feeding the spring a stray 0.
                 };
             }
 
@@ -461,6 +521,11 @@ namespace TrueforceForAll.Core
 
                 Gear       = GearString(gearByte),
                 WheelSlip  = settling ? 0.0 : combinedMax,
+                // SAT inputs, suppressed during the settle window like the other
+                // grip channels so the spawn transient can't drive a future SAT
+                // model. Front-pair averages computed above.
+                FrontSlipAngleRad     = settling ? 0.0 : frontSlipAngle,
+                FrontSuspTravelMeters = settling ? 0.0 : frontSuspTravelM,
                 Airborne   = airborne,
 
                 // Wheel position for the stationary-spring floor. Flows even
@@ -471,6 +536,25 @@ namespace TrueforceForAll.Core
                 SurfaceRumble = settling ? 0.0 : surfaceMax,
                 OnRumbleStrip = !settling && anyRumbleStrip,
                 NumCylinders  = numCyl > 0 ? numCyl : (int?)null,
+
+                // Per-wheel tire/road channels for tactile output. Zeroed (not
+                // null) during the settle window so a property consumer reads 0
+                // rather than a placement transient or a stale value.
+                SurfaceRumbleWheels = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(surFL, surFR, surRL, surRR),
+                CombinedSlipWheels  = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(cmbFL, cmbFR, cmbRL, cmbRR),
+                SlipRatioWheels     = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(srrFL, srrFR, srrRL, srrRR),
+                SlipAngleWheels     = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(saFL, saFR, saRL, saRR),
+                SuspTravelWheels    = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(stmFL, stmFR, stmRL, stmRR),
+                PuddleDepthWheels   = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(pudFL, pudFR, pudRL, pudRR),
+                OnRumbleStripWheels = settling ? new WheelQuad(0, 0, 0, 0)
+                                               : new WheelQuad(rsFL != 0 ? 1 : 0, rsFR != 0 ? 1 : 0,
+                                                               rsRL != 0 ? 1 : 0, rsRR != 0 ? 1 : 0),
 
                 // AbsActive is left default: Forza's Data Out doesn't expose
                 // ABS pump activity; SimHub's reader can't either. Effect

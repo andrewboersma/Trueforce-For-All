@@ -76,6 +76,19 @@ namespace TrueforceForAll.Core
         void Stop();
     }
 
+    /// <summary>Per-wheel quad (front-left, front-right, rear-left, rear-right).
+    /// Value type, so threading it through TelemetryFrame allocates nothing.
+    /// Used to surface Forza's per-tire channels (SurfaceRumble, CombinedSlip,
+    /// SlipRatio, SlipAngle, SuspensionTravel, PuddleDepth, OnRumbleStrip) for
+    /// positional bass-shaker / tactile output, which the aggregate fields
+    /// (max-abs / OR / front-avg) collapse away.</summary>
+    public struct WheelQuad
+    {
+        public double FrontLeft, FrontRight, RearLeft, RearRight;
+        public WheelQuad(double fl, double fr, double rl, double rr)
+        { FrontLeft = fl; FrontRight = fr; RearLeft = rl; RearRight = rr; }
+    }
+
     /// <summary>Snapshot of the physics-rate signals every effect consumes.
     /// Sources translate from their native data shape into this struct and
     /// emit one per native-source tick.</summary>
@@ -139,6 +152,25 @@ namespace TrueforceForAll.Core
         /// heuristic in that case.</summary>
         public double? WheelSlip;
 
+        /// <summary>Front-axle slip angle in radians, signed (sign follows the
+        /// slip direction), averaged across the front-left/right tires. Forza's
+        /// TireSlipAngle[] (packet offset 164), front pair only. This is the
+        /// primary input to a self-aligning-torque (SAT) steering-force model:
+        /// |force| rises with slip angle, peaks near the tire's optimal angle,
+        /// then falls as the front saturates, the cue that tells you the front
+        /// is washing into understeer. Null when the source can't provide it
+        /// (AC native today, SimHub fallback); 0 during the spawn settle window
+        /// so a placement transient can't jolt the wheel through the model.</summary>
+        public double? FrontSlipAngleRad;
+
+        /// <summary>Front-axle suspension travel in meters, averaged across the
+        /// front-left/right tires. Forza's SuspensionTravelMeters[] (packet
+        /// offset 196), front pair only. A vertical-load proxy for the SAT
+        /// model (more compression = more load on the contact patch = more
+        /// steering force). Null when the source can't provide it; 0 during the
+        /// spawn settle window.</summary>
+        public double? FrontSuspTravelMeters;
+
         /// <summary>True when the car is off the ground (all wheels unloaded):
         /// Forza when suspension travel collapses to full droop on all four,
         /// AC when every wheel's vertical load reads ~0. Null when the source
@@ -172,6 +204,21 @@ namespace TrueforceForAll.Core
         /// pulse in RoadBumpsEffect on rising edge so curb hits feel
         /// percussive even when the surface-rumble channel is also active.</summary>
         public bool? OnRumbleStrip;
+
+        /// <summary>Per-wheel raw Forza tire/road channels, surfaced for
+        /// positional bass-shaker / tactile output (the aggregate fields above
+        /// collapse them away). Null on sources that don't expose per-tire data
+        /// (AC native, the SimHub fallback); populated by the Forza UDP source,
+        /// zeroed during the spawn settle window. Units match the wire format:
+        /// SurfaceRumble/CombinedSlip/SlipRatio dimensionless, SlipAngle radians
+        /// (signed), SuspTravel meters, PuddleDepth 0..1, OnRumbleStrip 0/1.</summary>
+        public WheelQuad? SurfaceRumbleWheels;
+        public WheelQuad? CombinedSlipWheels;
+        public WheelQuad? SlipRatioWheels;
+        public WheelQuad? SlipAngleWheels;
+        public WheelQuad? SuspTravelWheels;
+        public WheelQuad? PuddleDepthWheels;
+        public WheelQuad? OnRumbleStripWheels;
 
         // ---- Collision ----
         /// <summary>Normalized collision magnitude this frame. ~0 = no

@@ -4143,6 +4143,31 @@ namespace TrueforceForAll.Plugin
             "FFBX           Opt in to the experimental FFB-capture path (HID++ report 0x12 + faster index resolve; issue #8 RS50/FH6). Persists. Toggle.\n" +
             "DRIVER         Driver testing mode: route FFB through the kernel filter driver (sole wheel ownership). Needs the TFFA filter driver installed. Persists. Toggle.\n" +
             "FFBOK          Force the 'is your FFB working?' success banner on now, to test the Yes (report) and No (troubleshooter) paths.\n" +
+            "CAPTURE        Log telemetry + the game's tapped FFB to a CSV under Documents\\TrueforceForAll for offline FFB analysis/remodeling. Toggle.\n" +
+            "TRACE          High-rate FFB signal-chain trace (game force -> spring -> our output + steer, every FFB tick) to a CSV under Documents\\TrueforceForAll, for diagnosing spazz/oscillation. Toggle.\n" +
+            "FORZAFFB       Toggle the experimental Forza FFB profile (band-split + slip-saturation reshape) to A/B against raw Forza force. Toggle.\n" +
+            "FFB tuning     Type 'NAME value' (applies live while FORZAFFB is on):\n" +
+            "  GAIN <x>     overall FFB strength (e.g. GAIN 2.0)\n" +
+            "  TEX <x>      road texture -> Trueforce rumble amount (e.g. TEX 1.5)\n" +
+            "  CUT <ms>     band-split cutoff; higher = more road feel to rumble (e.g. CUT 18)\n" +
+            "  FLOOR <x>    slide lightening 0-1; lower = lighter in slides (e.g. FLOOR 0.15)\n" +
+            "  PEAK <rad>   slip angle where slide-lightening starts (e.g. PEAK 0.16)\n" +
+            "  FULL <rad>   slip angle where slide-lightening is full; higher = wider, softer slide (e.g. FULL 0.45)\n" +
+            "  SLIDE <x>    slide transition rate 0.005-0.3; lower = less snap in/out of slides (e.g. SLIDE 0.03)\n" +
+            "  WEIGHT <x>   low-load weight 0.4-1.0; lower = heavier at low load (e.g. WEIGHT 0.7)\n" +
+            "  KNEE <x>     weight knee 0-0.5; higher = calmer center / less buck from a heavy WEIGHT (e.g. KNEE 0.2)\n" +
+            "  CENTER <x>   directional centering 'fight' -0.5..0.5; 0 = off (e.g. CENTER 0.2)\n" +
+            "  DAMP <x>     velocity damper 0-1; higher resists fast turns, kills wiggle (e.g. DAMP 0.3)\n" +
+            "  DAMPCEN <x>  extra damping at center 0-4; kills on-center snap-back / let-go ring, no corner drag (e.g. DAMPCEN 1.5)\n" +
+            "  DAMPWID <x>  how far from center the boost reaches 0.02-0.6 of lock (e.g. DAMPWID 0.15)\n" +
+            "  SDAMP <x>    parked-spring damper 0-0.5; higher = less ring when you tug the wheel at a stop (e.g. SDAMP 0.1)\n" +
+            "  LOWKMH <x>   fade out FFB below this speed to kill Forza's standstill spazz; 0 = off (e.g. LOWKMH 6)\n" +
+            "  LOWMIN <x>   force left at a dead stop 0-1; 0 = wheel free when parked (e.g. LOWMIN 0)\n" +
+            "  GATE <x>     center noise gate 0-0.2; removes Forza center fuzz, lets you run a heavy WEIGHT (e.g. GATE 0.04)\n" +
+            "  SMOOTH <ms> / SLEW <lsb/ms>   extra cur smoothing / jolt cap\n" +
+            "  LEDTEST        sweep the wheel's rim rev-LEDs to confirm they respond (any game)\n" +
+            "  LEDS <0|1>     drive the rim rev-LEDs from RPM in Forza (needs the Forza FFB profile on) (e.g. LEDS 1)\n" +
+            "  LEDONSET <x>   rev-LED band onset 0.2-0.95 of max RPM; higher = lights nearer redline (e.g. LEDONSET 0.65)\n" +
             "MANUALPIN      Reveal the Diagnostics 'Pick device manually...' control (hidden by default; auto-discovery + self-heal handle almost every case). Persists. Toggle.\n" +
             "MAIRA / TEST   Unlock the rim rev/shift-LED + MAIRA section (iRacing profile).";
 
@@ -4150,6 +4175,32 @@ namespace TrueforceForAll.Plugin
         {
             if (_suppressEvents || _plugin?.Settings == null || AccessCodeBox == null) return;
             string code = (AccessCodeBox.Text ?? string.Empty).Trim();
+
+            // Live FFB tuning: "NAME value" (e.g. "TEX 1.5", "GAIN 2", "CUT 18",
+            // "FLOOR 0.15"). Applies immediately while FORZAFFB is on, no restart.
+            {
+                var parts = code.Split(new[] { ' ', '=', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 2 && float.TryParse(parts[1],
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out float val))
+                {
+                    string pn = parts[0].ToUpperInvariant();
+                    if (pn == "GAIN" || pn == "TEX" || pn == "CUT" || pn == "FLOOR"
+                        || pn == "PEAK" || pn == "FULL" || pn == "WEIGHT" || pn == "KNEE"
+                        || pn == "CENTER" || pn == "DAMP" || pn == "DAMPCEN" || pn == "DAMPWID"
+                        || pn == "SDAMP" || pn == "GATE"
+                        || pn == "LOWKMH" || pn == "LOWMIN"
+                        || pn == "SLIDE" || pn == "SMOOTH" || pn == "SLEW"
+                        || pn == "LEDS" || pn == "LEDONSET")
+                    {
+                        string st = _plugin.SetForzaFfbParam(pn, val);
+                        AccessCodeBox.Text = string.Empty;
+                        if (AccessCodeStatus != null) AccessCodeStatus.Text = "Set " + st + " (live).";
+                        return;
+                    }
+                }
+            }
+
             // Self-documenting: list every test code and what it does.
             if (code.Equals("HELP", StringComparison.OrdinalIgnoreCase)
                 || code.Equals("CODES", StringComparison.OrdinalIgnoreCase)
@@ -4250,6 +4301,55 @@ namespace TrueforceForAll.Plugin
                     AccessCodeStatus.Text = _forceForzaStall
                         ? "Forza stall simulated: status reads stalled and the troubleshooter auto-opens (type STALL again to clear)."
                         : "Forza stall simulation cleared.";
+                return;
+            }
+
+            // Dev/tester: arm the aligned telemetry + game-FFB capture log for
+            // offline FFB remodeling. Writes a timestamped CSV under
+            // Documents\TrueforceForAll. Pure observation; type CAPTURE again to
+            // stop and close the file. Status line reports the path + row count.
+            if (code.Equals("CAPTURE", StringComparison.OrdinalIgnoreCase))
+            {
+                string status = _plugin.ToggleFfbCapture();
+                AccessCodeBox.Text = string.Empty;
+                if (AccessCodeStatus != null) AccessCodeStatus.Text = status;
+                return;
+            }
+
+            // Dev/tester: high-rate FFB signal-chain trace for diagnosing the
+            // spazz/oscillation (game force vs our output vs steer, at the full
+            // provider rate). Type TRACE to start, reproduce the issue, TRACE
+            // again to dump the CSV under Documents\TrueforceForAll.
+            if (code.Equals("TRACE", StringComparison.OrdinalIgnoreCase))
+            {
+                string status = _plugin.ToggleFfbTrace();
+                AccessCodeBox.Text = string.Empty;
+                if (AccessCodeStatus != null) AccessCodeStatus.Text = status;
+                return;
+            }
+
+            // Dev/tester: confirm the wheel's rim rev-LEDs physically respond.
+            // Opens the HID++ channel on demand and runs a 0..10..0 sweep + a
+            // redline hold, regardless of game (works with nothing running).
+            // Use this before enabling Forza LEDs (LEDS 1) to verify hardware.
+            if (code.Equals("LEDTEST", StringComparison.OrdinalIgnoreCase))
+            {
+                _plugin.TestRpmLeds();
+                AccessCodeBox.Text = string.Empty;
+                if (AccessCodeStatus != null)
+                    AccessCodeStatus.Text = "Rev-LED test sweep started — watch the rim. Status: " + _plugin.RpmLedStatus;
+                return;
+            }
+
+            // Dev/tester: toggle the experimental Forza FFB profile (slip-
+            // saturation reshape + smoothing + spike taming) so it can be A/B'd
+            // against raw Forza force live while driving. Type FORZAFFB again to
+            // turn it off and restore the saved FFB settings.
+            if (code.Equals("FORZAFFB", StringComparison.OrdinalIgnoreCase))
+            {
+                string status = _plugin.ToggleForzaFfbProfile();
+                AccessCodeBox.Text = string.Empty;
+                if (AccessCodeStatus != null) AccessCodeStatus.Text = status;
                 return;
             }
 
