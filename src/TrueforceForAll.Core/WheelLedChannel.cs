@@ -170,27 +170,20 @@ namespace TrueforceForAll.Core
                     opened.Add(s);
 
                     if (outLen == LenShort && shortS == null) { shortS = s; _devName = dev.GetFriendlyName(); }
-                    else if (outLen == LenLong && longS == null) { longS = s; if (_devName == null) _devName = dev.GetFriendlyName(); }
+                    else if (outLen == LenLong && longS == null) longS = s;
                     else if (outLen == LenVeryLong && veryS == null) veryS = s;
                 }
 
-                // The G PRO exposes SHORT/LONG/VERY_LONG; the G923 (Xbox C26E
-                // confirmed) has NO 7-byte SHORT collection, only 20+64. HID++
-                // is valid over LONG alone — a SHORT message zero-padded into a
-                // 0x11 report is equivalent — so require LONG and treat SHORT
-                // as optional (WriteShort transparently pads when it's absent).
-                if (shortS == null && longS == null)
+                if (shortS == null)
                 {
-                    _log($"[RPM-LED] group has no SHORT (7-byte) or LONG (20-byte) collection: {stem}");
+                    _log($"[RPM-LED] group has no SHORT (7-byte) collection: {stem}");
                     DisposeAll(opened); return false;
                 }
-                if (shortS != null && longS == null && veryS == null)
+                if (longS == null && veryS == null)
                 {
                     _log($"[RPM-LED] group has no LONG/VERY_LONG reply collection: {stem}");
                     DisposeAll(opened); return false;
                 }
-                if (shortS == null)
-                    _log($"[RPM-LED] no SHORT collection; probing over LONG only (G923-style): {stem}");
 
                 _short = shortS; _long = longS; _veryLong = veryS;
 
@@ -235,7 +228,7 @@ namespace TrueforceForAll.Core
             req[0] = RepShort; req[1] = DevWired; req[2] = RootIndex; req[3] = RootGetFn;
             req[4] = (byte)(pageId >> 8); req[5] = (byte)(pageId & 0xFF); req[6] = 0x00;
 
-            try { WriteShort(req); }
+            try { _short.Write(req); }
             catch (Exception ex) { _log($"[RPM-LED] getFeature write failed: {ex.Message}"); return 0; }
 
             foreach (var s in new[] { _long, _veryLong, _short })
@@ -412,17 +405,7 @@ namespace TrueforceForAll.Core
 
         public void Clear() => TurnOff();
 
-        // On wheels without a SHORT collection (G923), a SHORT message is
-        // zero-padded into a LONG 0x11 report — equivalent per HID++.
-        private void WriteShort(byte[] r)
-        {
-            if (_short != null) { _short.Write(r); return; }
-            var padded = new byte[LenLong];
-            padded[0] = RepLong;
-            Array.Copy(r, 1, padded, 1, r.Length - 1);
-            _long.Write(padded);
-        }
-
+        private void WriteShort(byte[] r) => _short.Write(r);
         private void WriteLong(byte[] r)
         {
             if (_long != null) _long.Write(r); else _short.Write(r);

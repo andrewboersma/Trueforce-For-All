@@ -205,18 +205,37 @@ namespace TrueforceForAll.Core.Tests
         }
 
         [Fact]
-        public void PausedFrame_ZeroesVolatileChannels()
+        public void EmptyKeepalivePacket_ZeroesVolatileChannels()
         {
+            // FH6 interleaves all-zero "keepalive" packets (EngineMaxRpm == 0)
+            // between real frames. The silence gate keys on maxRpm == 0, not on
+            // IsRaceOn, so a genuinely-empty packet zeroes the volatile channels
+            // even though it still carries a stray current-rpm/speed value.
             var src = NewSource();
-            var f = src.ParsePacket(DashPacket(raceOn: 0, rpm: 5000f, speedMs: 30f), HorizonDashLength);
+            var f = src.ParsePacket(DashPacket(raceOn: 0, maxRpm: 0f, rpm: 5000f, speedMs: 30f), HorizonDashLength);
 
             Assert.Equal(0.0, f.Rpms, 6);
             Assert.Equal(0.0, f.SpeedKmh, 6);
             Assert.Equal("N", f.Gear);
-            // Paused frame leaves the SAT inputs null (not provided), so a model
+            // Empty frame leaves the SAT inputs null (not provided), so a model
             // can tell "paused" from "zero force".
             Assert.Null(f.FrontSlipAngleRad);
             Assert.Null(f.FrontSuspTravelMeters);
+        }
+
+        [Fact]
+        public void RaceOnZeroButLive_FlowsThrough()
+        {
+            // The counterpart to the keepalive gate: FH6 free-roam and replays
+            // report IsRaceOn == 0 while still sending real physics. Gating on
+            // maxRpm (not IsRaceOn) means these frames must flow through intact,
+            // otherwise the wheel goes dead in free-roam. Regression guard for
+            // the exact bug the maxRpm gate was introduced to fix.
+            var src = NewSource();
+            var f = src.ParsePacket(DashPacket(raceOn: 0, maxRpm: 8000f, rpm: 5000f, speedMs: 30f), HorizonDashLength);
+
+            Assert.Equal(5000.0, f.Rpms, 3);
+            Assert.Equal(30.0 * 3.6, f.SpeedKmh, 3);
         }
 
         [Fact]

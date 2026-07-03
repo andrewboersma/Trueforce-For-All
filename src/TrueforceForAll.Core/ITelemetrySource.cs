@@ -76,19 +76,6 @@ namespace TrueforceForAll.Core
         void Stop();
     }
 
-    /// <summary>Per-wheel quad (front-left, front-right, rear-left, rear-right).
-    /// Value type, so threading it through TelemetryFrame allocates nothing.
-    /// Used to surface Forza's per-tire channels (SurfaceRumble, CombinedSlip,
-    /// SlipRatio, SlipAngle, SuspensionTravel, PuddleDepth, OnRumbleStrip) for
-    /// positional bass-shaker / tactile output, which the aggregate fields
-    /// (max-abs / OR / front-avg) collapse away.</summary>
-    public struct WheelQuad
-    {
-        public double FrontLeft, FrontRight, RearLeft, RearRight;
-        public WheelQuad(double fl, double fr, double rl, double rr)
-        { FrontLeft = fl; FrontRight = fr; RearLeft = rl; RearRight = rr; }
-    }
-
     /// <summary>Snapshot of the physics-rate signals every effect consumes.
     /// Sources translate from their native data shape into this struct and
     /// emit one per native-source tick.</summary>
@@ -204,21 +191,6 @@ namespace TrueforceForAll.Core
         /// pulse in RoadBumpsEffect on rising edge so curb hits feel
         /// percussive even when the surface-rumble channel is also active.</summary>
         public bool? OnRumbleStrip;
-
-        /// <summary>Per-wheel raw Forza tire/road channels, surfaced for
-        /// positional bass-shaker / tactile output (the aggregate fields above
-        /// collapse them away). Null on sources that don't expose per-tire data
-        /// (AC native, the SimHub fallback); populated by the Forza UDP source,
-        /// zeroed during the spawn settle window. Units match the wire format:
-        /// SurfaceRumble/CombinedSlip/SlipRatio dimensionless, SlipAngle radians
-        /// (signed), SuspTravel meters, PuddleDepth 0..1, OnRumbleStrip 0/1.</summary>
-        public WheelQuad? SurfaceRumbleWheels;
-        public WheelQuad? CombinedSlipWheels;
-        public WheelQuad? SlipRatioWheels;
-        public WheelQuad? SlipAngleWheels;
-        public WheelQuad? SuspTravelWheels;
-        public WheelQuad? PuddleDepthWheels;
-        public WheelQuad? OnRumbleStripWheels;
 
         // ---- Collision ----
         /// <summary>Normalized collision magnitude this frame. ~0 = no

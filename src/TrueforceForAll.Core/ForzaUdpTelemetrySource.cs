@@ -96,9 +96,7 @@ namespace TrueforceForAll.Core
         private const int OFF_ACCEL_Z            = 28;   // longitudinal (forward/backward)
         private const int OFF_ANG_VEL_Y          = 48;
         private const int OFF_NORM_SUSP_FL       = 68;
-        private const int OFF_TIRE_SLIP_RATIO_FL = 84;
         private const int OFF_ON_RUMBLE_STRIP_FL = 116;
-        private const int OFF_WHEEL_IN_PUDDLE_FL = 132;  // WheelInPuddleDepth[4], 0..1
         private const int OFF_SURFACE_RUMBLE_FL  = 148;
         private const int OFF_TIRE_SLIP_ANGLE_FL = 164;  // TireSlipAngle[4], radians, signed
         private const int OFF_TIRE_COMBINED_FL   = 180;
@@ -368,32 +366,14 @@ namespace TrueforceForAll.Core
             // SAT-model inputs. Both live inside the Sled (offsets < 232), so
             // they're present in EVERY Forza packet, Sled-only included, unlike
             // the Dash steering field. Slip angle is signed radians; suspension
-            // travel is meters (a vertical-load proxy). All four wheels are read
-            // (the SAT model uses the front pair; the per-wheel quads below
-            // surface the full set for tactile output).
+            // travel is meters (a vertical-load proxy). Only the front pair is
+            // read, since that's all the SAT model uses.
             float saFL = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 0);
             float saFR = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 4);
-            float saRL = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 8);
-            float saRR = ReadFloat(buf, OFF_TIRE_SLIP_ANGLE_FL + 12);
             float stmFL = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 0);
             float stmFR = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 4);
-            float stmRL = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 8);
-            float stmRR = ReadFloat(buf, OFF_SUSP_TRAVEL_M_FL + 12);
             double frontSlipAngle   = 0.5 * (saFL + saFR);   // signed, radians
             double frontSuspTravelM = 0.5 * (stmFL + stmFR);
-
-            // Per-wheel tire/road channels surfaced for bass-shaker / tactile
-            // output (SimHub's StatusDataBase doesn't expose these). Slip ratio
-            // (longitudinal wheelspin/lockup) and puddle depth aren't read for
-            // any other purpose, so they're parsed here.
-            float srrFL = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 0);
-            float srrFR = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 4);
-            float srrRL = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 8);
-            float srrRR = ReadFloat(buf, OFF_TIRE_SLIP_RATIO_FL + 12);
-            float pudFL = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 0);
-            float pudFR = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 4);
-            float pudRL = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 8);
-            float pudRR = ReadFloat(buf, OFF_WHEEL_IN_PUDDLE_FL + 12);
 
             int numCyl  = ReadInt32(buf, OFF_NUM_CYLINDERS);
             int carOrd  = ReadInt32(buf, OFF_CAR_ORDINAL);
@@ -462,10 +442,10 @@ namespace TrueforceForAll.Core
             // FH6 interleaves all-zero "keepalive" packets between real frames:
             // IsRaceOn=0 with the ENTIRE payload zeroed (EngineMaxRpm@8 == 0).
             // Earlier builds treated ANY IsRaceOn=0 as "silence everything", so
-            // those empties wiped the per-wheel tactile data several times a
-            // second while driving and the bass-shaker effects never sustained
-            // (the live diag literally caught spin.R=0.156 one frame, null the
-            // next). So gate silence on a genuinely-empty packet (maxRpm==0),
+            // those empties wiped the live telemetry several times a second
+            // while driving and the effects never sustained (a real frame one
+            // tick, a zeroed one the next). So gate silence on a genuinely-empty
+            // packet (maxRpm==0),
             // NOT on IsRaceOn. Any packet carrying real physics flows through
             // the full data path below regardless of the flag -- which also
             // makes free-roam and replays work (FH6 reports IsRaceOn=0 there
@@ -485,10 +465,10 @@ namespace TrueforceForAll.Core
                     SpeedKmh   = 0,
                     Gear       = "N",
                     NumCylinders = numCyl > 0 ? numCyl : (int?)null,
-                    // All tactile quads left null. Steering intentionally not
-                    // reported: an empty packet zeros it anyway and the
-                    // stationary spring falls back to the wheel's physical
-                    // position, so a null avoids feeding the spring a stray 0.
+                    // Steering intentionally not reported: an empty packet zeros
+                    // it anyway and the stationary spring falls back to the
+                    // wheel's physical position, so a null avoids feeding the
+                    // spring a stray 0.
                 };
             }
 
@@ -536,25 +516,6 @@ namespace TrueforceForAll.Core
                 SurfaceRumble = settling ? 0.0 : surfaceMax,
                 OnRumbleStrip = !settling && anyRumbleStrip,
                 NumCylinders  = numCyl > 0 ? numCyl : (int?)null,
-
-                // Per-wheel tire/road channels for tactile output. Zeroed (not
-                // null) during the settle window so a property consumer reads 0
-                // rather than a placement transient or a stale value.
-                SurfaceRumbleWheels = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(surFL, surFR, surRL, surRR),
-                CombinedSlipWheels  = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(cmbFL, cmbFR, cmbRL, cmbRR),
-                SlipRatioWheels     = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(srrFL, srrFR, srrRL, srrRR),
-                SlipAngleWheels     = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(saFL, saFR, saRL, saRR),
-                SuspTravelWheels    = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(stmFL, stmFR, stmRL, stmRR),
-                PuddleDepthWheels   = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(pudFL, pudFR, pudRL, pudRR),
-                OnRumbleStripWheels = settling ? new WheelQuad(0, 0, 0, 0)
-                                               : new WheelQuad(rsFL != 0 ? 1 : 0, rsFR != 0 ? 1 : 0,
-                                                               rsRL != 0 ? 1 : 0, rsRR != 0 ? 1 : 0),
 
                 // AbsActive is left default: Forza's Data Out doesn't expose
                 // ABS pump activity; SimHub's reader can't either. Effect
