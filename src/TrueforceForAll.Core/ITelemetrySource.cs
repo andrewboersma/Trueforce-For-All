@@ -76,6 +76,48 @@ namespace TrueforceForAll.Core
         void Stop();
     }
 
+    /// <summary>Per-tire value quad (FL/FR/RL/RR). Non-nullable doubles;
+    /// validity is group-level (per game these channels are all-or-nothing,
+    /// never per-corner) via TelemetryFrame.HasTireQuads today and the
+    /// capability flags once the CTM grows them. Rollup helpers live here so
+    /// effects and the capture log never re-derive them inconsistently.</summary>
+    public struct TireQuad
+    {
+        public double FL, FR, RL, RR;
+
+        public double FrontAvg => (FL + FR) * 0.5;
+        public double RearAvg  => (RL + RR) * 0.5;
+
+        public double MaxAbs
+        {
+            get
+            {
+                double f = Math.Max(Math.Abs(FL), Math.Abs(FR));
+                double r = Math.Max(Math.Abs(RL), Math.Abs(RR));
+                return Math.Max(f, r);
+            }
+        }
+
+        /// <summary>0=FL, 1=FR, 2=RL, 3=RR, matching Forza / AC array order.</summary>
+        public double this[int i]
+        {
+            get
+            {
+                switch (i)
+                {
+                    case 0: return FL;
+                    case 1: return FR;
+                    case 2: return RL;
+                    case 3: return RR;
+                    default: throw new ArgumentOutOfRangeException(nameof(i));
+                }
+            }
+        }
+
+        public static TireQuad Of(double fl, double fr, double rl, double rr)
+            => new TireQuad { FL = fl, FR = fr, RL = rl, RR = rr };
+    }
+
     /// <summary>Snapshot of the physics-rate signals every effect consumes.
     /// Sources translate from their native data shape into this struct and
     /// emit one per native-source tick.</summary>
@@ -157,6 +199,43 @@ namespace TrueforceForAll.Core
         /// steering force). Null when the source can't provide it; 0 during the
         /// spawn settle window.</summary>
         public double? FrontSuspTravelMeters;
+
+        // ---- Per-tire quads (CTM growth, additive) ----
+        /// <summary>True when the source populated the per-tire quads below.
+        /// Group-level validity: sources that carry per-wheel data (Forza's
+        /// sled block, AC's physics page) set it every live frame; the SimHub
+        /// fallback never does. Interim marker until the CTM capability flags
+        /// land; consumers must not read the quads when this is false.</summary>
+        public bool HasTireQuads;
+
+        /// <summary>Longitudinal slip ratio per tire, signed (+ = wheelspin,
+        /// - = lockup). Forza TireSlipRatio[4] @84.</summary>
+        public TireQuad TireSlipRatio;
+
+        /// <summary>Slip angle per tire in radians, signed. Forza
+        /// TireSlipAngle[4] @164. The front pair average is what
+        /// FrontSlipAngleRad carries today.</summary>
+        public TireQuad TireSlipAngleRad;
+
+        /// <summary>Combined slip per tire (lateral+longitudinal magnitude,
+        /// ~1.0 = at the limit in Forza's normalization, calibrated to grip
+        /// utilization later). Forza TireCombinedSlip[4] @180. WheelSlip
+        /// carries this quad's MaxAbs today.</summary>
+        public TireQuad TireCombinedSlip;
+
+        /// <summary>Suspension travel per wheel in meters (vertical-load
+        /// proxy). Forza SuspensionTravelMeters[4] @196.</summary>
+        public TireQuad SuspTravelM;
+
+        /// <summary>Surface-rumble magnitude per wheel, [0..1]-ish. Forza
+        /// SurfaceRumble[4] @148. SurfaceRumble (scalar) carries this quad's
+        /// MaxAbs today.</summary>
+        public TireQuad SurfaceRumbleQ;
+
+        /// <summary>Wheel rotation speed per wheel in rad/s. Forza
+        /// WheelRotationSpeed[4] @100. Feeds the rear rotation-pulse texture
+        /// (frequency tracks wheel revs) and wheelspin/lock detection.</summary>
+        public TireQuad WheelRotRadS;
 
         /// <summary>True when the car is off the ground (all wheels unloaded):
         /// Forza when suspension travel collapses to full droop on all four,

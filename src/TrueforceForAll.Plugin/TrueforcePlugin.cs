@@ -76,13 +76,15 @@ namespace TrueforceForAll.Plugin
         private AudioCaptureSource _audio;
         private HelperHost _helperHost;
         private UsbPcapFfbTap _ffbTap;
-        // Aligned telemetry + game-FFB capture log for offline FFB remodeling.
-        // Null when capture is off; armed/disarmed by the CAPTURE access code via
-        // ToggleFfbCapture(). Written from DispatchFrame (telemetry thread);
-        // toggled from the UI thread. FfbCaptureLog is internally locked and a
-        // disposed instance no-ops, so DispatchFrame only needs a local snapshot
-        // of the field before calling it.
-        private FfbCaptureLog _captureLog;
+        // Aligned telemetry + game-FFB capture log — the v2 golden-fixture
+        // format (full frame incl. per-tire quads), replayable by the engine
+        // harness AND usable for offline FFB remodeling. Null when capture is
+        // off; armed/disarmed by the CAPTURE access code via ToggleFfbCapture().
+        // Written from DispatchFrame (telemetry thread); toggled from the UI
+        // thread. GoldenCaptureLog is internally locked and a disposed instance
+        // no-ops, so DispatchFrame only needs a local snapshot of the field
+        // before calling it.
+        private GoldenCaptureLog _captureLog;
 
         // High-rate FFB signal-chain trace (TRACE access code). Null when off.
         // Written on the FFB provider thread (stream rate), toggled from the UI
@@ -2932,7 +2934,9 @@ namespace TrueforceForAll.Plugin
             // capture is off (the common case) beyond one null-check.
             var cap = _captureLog;
             if (cap != null)
-                cap.LogRow(in frame, _ffbTap?.TryGetFreshFfbTarget(_device?.FfbTargetMaxAgeMs ?? 10000));
+                cap.LogRow(in frame,
+                           _telemetrySource?.IsSessionActive ?? false,
+                           _ffbTap?.TryGetFreshFfbTarget(_device?.FfbTargetMaxAgeMs ?? 10000));
 
             // The FFB tap's "force feedback should be flowing" hint is set from
             // IsSessionActive in DataUpdate (a continuous tick), not here, so it
@@ -3284,11 +3288,13 @@ namespace TrueforceForAll.Plugin
         }
 
         /// <summary>Toggle the aligned telemetry + game-FFB capture log (CAPTURE
-        /// access code). On: opens a timestamped CSV under Documents\TrueforceForAll
-        /// and DispatchFrame logs one row per telemetry frame with the game's
-        /// tapped FFB target, the dataset for offline FFB remodeling. Off: closes
-        /// the file. Returns a status line for the access-code UI. Pure
-        /// observation, no force is produced, safe to run while driving.</summary>
+        /// access code). On: opens a timestamped v2 golden-capture CSV under
+        /// Documents\TrueforceForAll and DispatchFrame logs one row per telemetry
+        /// frame (full frame incl. per-tire quads) with the game's tapped FFB
+        /// target — the replay-harness fixture format, which doubles as the
+        /// offline FFB-remodeling dataset. Off: closes the file. Returns a status
+        /// line for the access-code UI. Pure observation, no force is produced,
+        /// safe to run while driving.</summary>
         public string ToggleFfbCapture()
         {
             var existing = _captureLog;
@@ -3308,8 +3314,11 @@ namespace TrueforceForAll.Plugin
                     "TrueforceForAll");
                 string path = System.IO.Path.Combine(dir,
                     "ffb_capture_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
-                _captureLog = new FfbCaptureLog(path, m => SimHub.Logging.Current.Info("[Trueforce] " + m));
-                return $"FFB capture started -> {path}  (drive, then type CAPTURE again to stop).";
+                _captureLog = new GoldenCaptureLog(path,
+                    _telemetrySource?.Name ?? "unknown",
+                    _currentGameName ?? "unknown",
+                    m => SimHub.Logging.Current.Info("[Trueforce] " + m));
+                return $"FFB capture (v2 golden) started -> {path}  (drive, then type CAPTURE again to stop).";
             }
             catch (Exception ex)
             {
