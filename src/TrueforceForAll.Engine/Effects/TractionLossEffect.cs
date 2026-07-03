@@ -33,6 +33,11 @@ namespace TrueforceForAll.Plugin.Effects
     {
         public override string Name => "Traction loss";
 
+        /// <summary>Sink for the once-per-second traction diagnostic line.
+        /// Injected by the host (the SimHub logger in the plugin) so the
+        /// engine assembly carries no SimHub reference. Null = silent.</summary>
+        public Action<string> DiagLog { get; set; }
+
         /// <summary>1.0 = baseline, &lt;1 stricter, &gt;1 more sensitive.</summary>
         public float Sensitivity { get; set; } = 1.0f;
 
@@ -348,7 +353,7 @@ namespace TrueforceForAll.Plugin.Effects
             {
                 if (_peakSlipSinceLastLog > 0.05)
                 {
-                    SimHub.Logging.Current.Info(
+                    DiagLog?.Invoke(
                         $"[Trueforce] traction diag | spd={speedKmh:F1} thr={throttlePct:F0} | yawDeg={yawRateDeg:F1} sway={swayRaw:F2} cent={centripetalRequired:F2} β={slipAngleDeg:F1}° | dSlip={driftFromSlipAngle:F2} dExc={driftFromExcess:F2} ws={wheelspinNorm:F2} | peak={_peakSlipSinceLastLog:F2} ema={_slipEma:F2}");
                 }
                 _lastDiagLogTicks = now;

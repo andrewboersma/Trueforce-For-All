@@ -2032,7 +2032,12 @@ namespace TrueforceForAll.Plugin
             // ITelemetrySource's OnFrame callback (see DispatchFrame below).
             EnginePulse  = new EnginePulseEffect();
             RoadBumps    = new RoadBumpsEffect();
-            TractionLoss = new TractionLossEffect();
+            TractionLoss = new TractionLossEffect
+            {
+                // The engine assembly carries no SimHub reference; the host
+                // injects the diagnostic sink.
+                DiagLog = m => SimHub.Logging.Current.Info(m),
+            };
             GearShift    = new GearShiftEffect();
             AbsClick     = new AbsClickEffect();
             PitLimiter   = new PitLimiterEffect();
