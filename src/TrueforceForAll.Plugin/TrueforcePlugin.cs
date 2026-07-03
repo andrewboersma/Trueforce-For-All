@@ -46,6 +46,12 @@ namespace TrueforceForAll.Plugin
         public TrueforceSettings Settings { get; private set; }
 
         private readonly Mixer _mixer = new Mixer();
+        // Extracted engine homes (phase 0c): the sidechain ducker and the
+        // render tick live in the Engine assembly so the replay harness runs
+        // the exact production code. The plugin wires effect refs at Init and
+        // forwards its per-tick loop into EngineLoop.RunOneTick.
+        private readonly DuckingController _ducking = new DuckingController();
+        private EngineLoop _engineLoop;
 
         // Per-car preset files, one .tfcar.json per car, the canonical
         // home for car-specific tuning post-Model G refactor. Game presets
@@ -2052,6 +2058,21 @@ namespace TrueforceForAll.Plugin
             _effects = new TelemetryEffect[] { EnginePulse, RoadBumps, TractionLoss, GearShift, AbsClick, PitLimiter, Drs, Collision, RevLimiter, Airborne };
             foreach (var fx in _effects) _mixer.Add(fx);
 
+            // Wire the extracted ducking controller to the freshly-constructed
+            // effects. Audio is (re)assigned every producer tick instead (the
+            // capture source is created later and can be retargeted live).
+            _ducking.EnginePulse  = EnginePulse;
+            _ducking.RoadBumps    = RoadBumps;
+            _ducking.TractionLoss = TractionLoss;
+            _ducking.GearShift    = GearShift;
+            _ducking.AbsClick     = AbsClick;
+            _ducking.PitLimiter   = PitLimiter;
+            _ducking.Drs          = Drs;
+            _ducking.Collision    = Collision;
+            _ducking.RevLimiter   = RevLimiter;
+            _ducking.Airborne     = Airborne;
+            _engineLoop = new EngineLoop(_mixer, _ducking, new DeviceSink(this));
+
             _rpmLeds = new RpmLedController(msg => SimHub.Logging.Current.Info(msg));
 
             // EXPERIMENTAL: open the kernel-driver IOCTL channel ONLY when the
@@ -2841,57 +2862,22 @@ namespace TrueforceForAll.Plugin
             System.Threading.Interlocked.Exchange(ref _lastFrameTicks, Stopwatch.GetTimestamp());
             _telemetryStalled = false;
 
-            // Enhanced sources (AC MMF, etc.) deliberately skip slow-rate
-            // fields whose physics-rate fidelity wouldn't be perceptible.
-            // Overlay them from the cached SimHub reading so effects see a
-            // complete frame regardless of which source is active.
+            // Frame enrichment (SimHub-cache overlay for enhanced sources +
+            // universal collision derivation) moved to the Engine's
+            // FrameEnricher in phase 0c so the replay harness runs the exact
+            // production logic. Rationale comments live there.
             var src = _telemetrySource;
-            if (src != null && src.IsEnhanced)
-            {
-                frame.MaxRpm    = _lastSimHubMaxRpm;
-                frame.AbsActive = _lastSimHubAbsActive;
-                // Redline RPM: only fill when the enhanced source didn't supply
-                // its own (none do today), so the rev limiter can threshold
-                // against the real shift point where SimHub knows it. NEVER for
-                // Forza: SimHub's Forza redline is unreliable (often in-range
-                // but wrong), and the rev limiter's own sanity gate can't tell a
-                // bogus-but-in-range value from a real one, so it would switch
-                // to fire-at-redline and silently stop engaging. Leaving it 0
-                // forces the limiter onto the MaxRpm*Threshold (engage-%) path,
-                // matching ActiveSourceUsesRedline (which also excludes Forza).
-                if (frame.RedlineRpm <= 0 && !IsForzaGameName(_activeGame))
-                    frame.RedlineRpm = _lastSimHubRedlineRpm;
-                // Only overlay PitLimiter/DRS when the enhanced source itself
-                // didn't populate them, preserves any future enhanced source
-                // that does read them natively (e.g., a richer AC plugin
-                // reading the static page's pit-lane flags).
-                if (frame.PitLimiterActive == null) frame.PitLimiterActive = _lastSimHubPitLimiterActive;
-                if (frame.DrsActive        == null) frame.DrsActive        = _lastSimHubDrsActive;
-            }
-
-            // Universal collision derivation: if the source didn't populate
-            // CollisionMagnitude (only PC2's opponent-collision signal does
-            // directly), derive from a sudden three-axis accel spike.
-            // Threshold ≈ 5g (≈49 m/s²), well above hard cornering
-            // (~1.5-2g) and hard braking (~1g), squarely in "something hit
-            // something" territory. Surge (longitudinal) catches head-on /
-            // rear-end impacts; sway catches T-bones; heave catches hard
-            // landings and curb slams. Normalized: each ~50 m/s² over the
-            // threshold = 1.0 magnitude unit, capped in the effect.
-            if (frame.CollisionMagnitude == null)
-            {
-                const double CollisionThresholdMps2 = 49.0;   // ≈ 5g
-                const double NormalizePerMps2       = 0.02;   // 1.0 magnitude per ~50 m/s² over threshold
-                double sway  = frame.AccelerationSway  ?? 0;
-                double heave = frame.AccelerationHeave ?? 0;
-                double surge = frame.AccelerationSurge ?? 0;
-                double peak  = Math.Max(Math.Abs(surge),
-                               Math.Max(Math.Abs(sway), Math.Abs(heave)));
-                if (peak > CollisionThresholdMps2)
+            FrameEnricher.Enrich(ref frame,
+                sourceIsEnhanced: src != null && src.IsEnhanced,
+                new SimHubOverlay
                 {
-                    frame.CollisionMagnitude = (peak - CollisionThresholdMps2) * NormalizePerMps2;
-                }
-            }
+                    MaxRpm           = _lastSimHubMaxRpm,
+                    AbsActive        = _lastSimHubAbsActive,
+                    RedlineRpm       = _lastSimHubRedlineRpm,
+                    PitLimiterActive = _lastSimHubPitLimiterActive,
+                    DrsActive        = _lastSimHubDrsActive,
+                },
+                suppressRedlineOverlay: IsForzaGameName(_activeGame));
 
             // Latch motion for the stationary-spring FFB floor. Speed is
             // universal; steering is stamped only when the active source
@@ -7453,116 +7439,19 @@ namespace TrueforceForAll.Plugin
         }
         // ---------- producer ----------
 
-        // Float-space silence floor. Samples with |v| < this are zeroed so the
-        // u16 conversion produces exactly 0x8000, TrueforceDevice's silence
-        // detection requires exact-center samples to choose the keepalive packet
-        // shape. ~3e-4 corresponds to ±10 LSB out of 32767, well below any
-        // perceptible content but above floating-point noise.
-        private const float SilenceFloor = 3e-4f;
+        // The ducking tiers and the render tick moved to the Engine assembly in
+        // phase 0c (DuckingController + EngineLoop) so the replay harness runs
+        // the exact production code. Tier rationale + silence-floor comments
+        // live there now.
 
-        // Layered sidechain ducking. Effects sit in priority tiers; an effect
-        // is ducked by the strongest activity at a STRICTLY HIGHER tier.
-        // Same-tier and lower-tier effects never duck it.
-        //
-        //   L3  ABS, gear shift, collision        (top: sharp momentary alerts;
-        //                                           sources only, never ducked)
-        //   L2  rev limiter, pit limiter          (mode buzzes; duck L0/L1,
-        //                                           ducked by L3)
-        //   L1  road feel, traction loss, DRS hum (duck L0, ducked by L2/L3)
-        //   L0  engine pulse, captured audio      (bottom: ducked by anything)
-        //
-        // So: a curb (L1) ducks the engine; a gear shift (L3) ducks road feel
-        // and the rev-limiter buzz; the rev-limiter buzz (L2) ducks engine +
-        // road feel but is itself ducked by ABS / shifts. Each tier of TARGETS
-        // gets its own attack/release-smoothed multiplier. DRS's activation
-        // chirp ignores ducking by design (handled inside DrsEffect); only its
-        // sustained hum is ducked here (treated as L1).
-        private float _duckL0 = 1.0f;   // engine + audio
-        private float _duckL1 = 1.0f;   // road feel + traction + DRS hum
-        private float _duckL2 = 1.0f;   // rev + pit limiter
-
-        // Airborne duck envelope. Separate, orthogonal stage from the sidechain
-        // tiers above: it ramps toward (1 - Reduction) while the car is in the
-        // air and back to 1 on landing, and is folded multiplicatively into the
-        // chosen targets' DuckMultiplier so airborne + sidechain ducking stack.
-        private float _duckAir = 1.0f;
-
-        private static float SmoothDuck(float current, float target, float attackMs, float releaseMs)
+        /// <summary>Adapts the live device field to the engine's sample sink.
+        /// Reads _device per push so replug/watchdog swaps and the null (device
+        /// gone) case behave exactly as the old inline PushFloats call.</summary>
+        private sealed class DeviceSink : ISampleSink
         {
-            // Fast attack (duck quickly when an event hits), slow release.
-            // dt ≈ 1 ms (producer pushes ~1 batch/ms); alpha = 1 - exp(-dt/tau).
-            float tau   = (target < current) ? attackMs : releaseMs;
-            float alpha = (float)(1.0 - Math.Exp(-1.0 / Math.Max(0.5, tau)));
-            return current * (1f - alpha) + target * alpha;
-        }
-
-        private void UpdateDucking()
-        {
-            // Max activity at each tier.
-            double l1 = 0, l2 = 0, l3 = 0;
-            if (RoadBumps    != null) l1 = Math.Max(l1, RoadBumps.ActivityLevel);
-            if (TractionLoss != null) l1 = Math.Max(l1, TractionLoss.ActivityLevel);
-            if (Drs          != null) l1 = Math.Max(l1, Drs.ActivityLevel);
-            if (RevLimiter   != null) l2 = Math.Max(l2, RevLimiter.ActivityLevel);
-            if (PitLimiter   != null) l2 = Math.Max(l2, PitLimiter.ActivityLevel);
-            if (AbsClick     != null) l3 = Math.Max(l3, AbsClick.ActivityLevel);
-            if (GearShift    != null) l3 = Math.Max(l3, GearShift.ActivityLevel);
-            if (Collision    != null) l3 = Math.Max(l3, Collision.ActivityLevel);
-
-            // Strongest activity strictly above each target tier.
-            double above0 = Math.Max(l1, Math.Max(l2, l3));   // ducks L0 (engine/audio)
-            double above1 = Math.Max(l2, l3);                  // ducks L1 (road/traction/DRS hum)
-            double above2 = l3;                                 // ducks L2 (rev/pit limiter)
-
-            float depth     = Settings?.DuckDepth     ?? 0.5f;
-            float attackMs  = Settings?.DuckAttackMs  ?? 5.0f;
-            float releaseMs = Settings?.DuckReleaseMs ?? 80.0f;
-
-            float t0 = (float)Math.Max(0.0, 1.0 - depth * above0);
-            float t1 = (float)Math.Max(0.0, 1.0 - depth * above1);
-            float t2 = (float)Math.Max(0.0, 1.0 - depth * above2);
-
-            _duckL0 = SmoothDuck(_duckL0, t0, attackMs, releaseMs);
-            _duckL1 = SmoothDuck(_duckL1, t1, attackMs, releaseMs);
-            _duckL2 = SmoothDuck(_duckL2, t2, attackMs, releaseMs);
-
-            // Airborne stage. Ramp the envelope toward (1 - Reduction) while
-            // airborne, back to 1 on landing, then fold it into each target the
-            // user opted in. Multiplicative on top of the sidechain values so
-            // the two duckers compose. Reuses the duck attack/release times
-            // (fast in on takeoff, smooth out on touchdown).
-            bool  airActive = Airborne != null && Airborne.AirborneActive;
-            float airReduce = Airborne?.Reduction ?? 0f;
-            float airTarget = airActive ? Math.Max(0f, 1f - airReduce) : 1f;
-            _duckAir = SmoothDuck(_duckAir, airTarget, attackMs, releaseMs);
-
-            float a0 = _duckL0, a1 = _duckL1, a2 = _duckL2;
-            // Build a per-effect airborne factor: _duckAir if opted in, else 1.
-            float fEngine   = (Airborne != null && Airborne.DuckEngine)       ? _duckAir : 1f;
-            float fAudio    = (Airborne != null && Airborne.DuckAudio)        ? _duckAir : 1f;
-            float fBumps    = (Airborne != null && Airborne.DuckRoadBumps)    ? _duckAir : 1f;
-            float fTraction = (Airborne != null && Airborne.DuckTractionLoss) ? _duckAir : 1f;
-            float fRev      = (Airborne != null && Airborne.DuckRevLimiter)   ? _duckAir : 1f;
-            float fPit      = (Airborne != null && Airborne.DuckPitLimiter)   ? _duckAir : 1f;
-            float fDrs      = (Airborne != null && Airborne.DuckDrs)          ? _duckAir : 1f;
-            // L3 alert voices (gear shift, ABS, collision) sit above every
-            // sidechain tier so the sidechain never touches their multiplier;
-            // the airborne factor is therefore the ONLY thing that ducks them,
-            // and their base is 1.0.
-            float fShift    = (Airborne != null && Airborne.DuckGearShift)    ? _duckAir : 1f;
-            float fAbs      = (Airborne != null && Airborne.DuckAbs)          ? _duckAir : 1f;
-            float fColl     = (Airborne != null && Airborne.DuckCollision)    ? _duckAir : 1f;
-
-            if (EnginePulse  != null) EnginePulse.DuckMultiplier   = a0 * fEngine;
-            if (_audio       != null) _audio.DuckMultiplier        = a0 * fAudio;
-            if (RoadBumps    != null) RoadBumps.DuckMultiplier      = a1 * fBumps;
-            if (TractionLoss != null) TractionLoss.DuckMultiplier   = a1 * fTraction;
-            if (Drs          != null) Drs.SustainedDuckMultiplier   = a1 * fDrs;
-            if (RevLimiter   != null) RevLimiter.DuckMultiplier     = a2 * fRev;
-            if (PitLimiter   != null) PitLimiter.DuckMultiplier     = a2 * fPit;
-            if (GearShift    != null) GearShift.DuckMultiplier      = fShift;
-            if (AbsClick     != null) AbsClick.DuckMultiplier       = fAbs;
-            if (Collision    != null) Collision.DuckMultiplier      = fColl;
+            private readonly TrueforcePlugin _p;
+            public DeviceSink(TrueforcePlugin p) { _p = p; }
+            public void Push(float[] samples, int count) => _p._device?.PushFloats(samples, count);
         }
 
         private void ProducerLoop()
@@ -7597,28 +7486,21 @@ namespace TrueforceForAll.Plugin
                 // marshals to its own thread for the modal.
                 try { CheckAutoRatchet(); } catch { }
 
-                // Defense-in-depth: catch any exception from ducking, render,
-                // or an effect's RenderAdd so a single bad frame (NaN, future
-                // regression) can't kill the producer and silently mute the
-                // wheel. Logged with a hot-path-safe rate limit.
+                // One engine tick: ducking → render → silence floor → push.
+                // Render/ducking exceptions are contained inside RunOneTick
+                // (logged rate-limited, batch cleared to silence); only sink
+                // exceptions reach here, and a dead device is the shutdown
+                // signal, exactly as the old inline PushFloats catch.
                 try
                 {
-                    UpdateDucking();
-                    _mixer.Render(buf, BatchSamples);
-                    for (int i = 0; i < BatchSamples; i++)
-                    {
-                        float v = buf[i];
-                        if (v < SilenceFloor && v > -SilenceFloor) buf[i] = 0f;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    LogProducerError("render", ex);
-                    Array.Clear(buf, 0, BatchSamples);
-                }
-                try
-                {
-                    _device?.PushFloats(buf, BatchSamples);
+                    // Keep the ducker's audio ref current: the capture source
+                    // is created after Init and can be retargeted live.
+                    _ducking.Audio = _audio;
+                    _engineLoop.RunOneTick(buf,
+                        Settings?.DuckDepth     ?? 0.5f,
+                        Settings?.DuckAttackMs  ?? 5.0f,
+                        Settings?.DuckReleaseMs ?? 80.0f,
+                        ex => LogProducerError("render", ex));
                 }
                 catch
                 {

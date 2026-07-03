@@ -22,7 +22,9 @@ using TrueforceForAll.Core;
 
 namespace TrueforceForAll.Plugin
 {
-    public sealed class AudioCaptureSource : ISampleSource, IDisposable
+    // IDuckable: the extracted DuckingController (Engine asm) sets this
+    // source's DuckMultiplier without needing the concrete plugin type.
+    public sealed class AudioCaptureSource : ISampleSource, IDuckable, IDisposable
     {
         public const double TargetRateHz = 4000.0;
 
