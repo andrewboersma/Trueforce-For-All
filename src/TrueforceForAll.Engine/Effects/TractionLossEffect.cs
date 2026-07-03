@@ -362,6 +362,8 @@ namespace TrueforceForAll.Plugin.Effects
             return rawTraction;
         }
 
+        public override void SeedNoise(int seed) => _noise.SeedNoise(seed);
+
         public override void Reset()
         {
             // Clear EMA + the dRpm/dSpeed history so the new car's first frame

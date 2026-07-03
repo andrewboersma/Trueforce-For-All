@@ -269,6 +269,12 @@ namespace TrueforceForAll.Plugin.Effects
             }
         }
 
+        public override void SeedNoise(int seed)
+        {
+            _heave.SeedNoise(seed);
+            _surface.SeedNoise(unchecked(seed * 31 + 7));   // decorrelated from _heave
+        }
+
         public override void Reset()
         {
             _prevOnRumbleStrip = false;

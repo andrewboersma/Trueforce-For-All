@@ -31,6 +31,12 @@ namespace TrueforceForAll.Plugin.Effects
         // (gear tracking, ABS rising-edge) override.
         public virtual void Reset() { }
 
+        /// <summary>Reseed any noise oscillators this effect owns. Production
+        /// never calls it; the replay harness does before a run so two replays
+        /// of the same fixture are byte-identical and golden metrics aren't
+        /// chasing RNG. Default no-op (most effects are deterministic).</summary>
+        public virtual void SeedNoise(int seed) { }
+
         // The telemetry feed went stale: the active source stopped emitting
         // frames entirely (game closed mid-session, crashed, or its shared-
         // memory page froze). Effects that hold a SUSTAINED amplitude set by

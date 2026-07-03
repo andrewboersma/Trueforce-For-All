@@ -3,14 +3,15 @@
 // source (virtual time), CaptureSink stands in for TrueforceDevice. Everything
 // in between — FrameEnricher, the effects, DuckingController, EngineLoop — is
 // the exact code the plugin runs. One engine tick per fixture millisecond,
-// matching the production producer's ring-paced ~1 kHz.
+// matching the production producer's ring-paced ~1 kHz. Lives in the Engine
+// (not the test project) so the golden-metrics machinery and fixture tooling
+// share it with the tests.
 
 using System;
 using System.Collections.Generic;
-using TrueforceForAll.Core;
 using TrueforceForAll.Plugin.Effects;
 
-namespace TrueforceForAll.Core.Tests
+namespace TrueforceForAll.Core
 {
     /// <summary>Sink that captures the rendered 4 kHz stream plus a per-tick
     /// trace of the ducking state for envelope assertions.</summary>
@@ -79,6 +80,11 @@ namespace TrueforceForAll.Core.Tests
         /// Returns total engine ticks run.</summary>
         public long Run(CsvFrameReader.Capture capture)
         {
+            // Deterministic noise: reseed every effect's oscillators so two
+            // runs of the same fixture are byte-identical (golden metrics
+            // must never chase RNG). Per-effect offset decorrelates voices.
+            for (int i = 0; i < Effects.Length; i++) Effects[i].SeedNoise(12345 + i * 101);
+
             var source = new ReplayFrameSource(capture, virtualTime: true);
             source.OnFrame = f =>
             {
