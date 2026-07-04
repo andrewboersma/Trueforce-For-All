@@ -97,12 +97,15 @@ namespace TrueforceForAll.Plugin.Effects
         private double _peakSlipSinceLastLog;
         private float[] _scratch;
 
-        // EMA alpha is intentionally PER-SAMPLE, not per-time. At higher source
-        // rates (AC native 333 Hz vs SimHub 60 Hz) the same alpha produces a
-        // proportionally faster response in milliseconds, slide onset feels
-        // ~5x sooner on AC. That responsiveness gain is the whole point of the
-        // enhanced source; converting to a fixed time constant would throw it
-        // away for parity with the slower path.
+        // EMA alphas are per-TICK. Historically OnTelemetry ran at the source
+        // rate and per-sample alphas deliberately made AC (333 Hz) respond ~5x
+        // faster than SimHub (60 Hz) — that gain was the point of the enhanced
+        // source. Since phase 1 the engine ticks effects at a FIXED 500 Hz on
+        // resampled frames, so every game gets the fast response and the rate
+        // dependence is gone. The alphas below are the old AC-rate values
+        // rescaled to the 500 Hz tick (alpha' = 1-(1-alpha)^(333/500)) so the
+        // reference feel — the one the whole effect was tuned against — is
+        // preserved: attack tau ~4 ms, release tau ~8 ms.
 
         // RPM/speed heuristic state for wheelspin detection (AC's SpeedKmh and
         // GroundSpeedKmH are always identical, so we can't use that diff
@@ -200,16 +203,17 @@ namespace TrueforceForAll.Plugin.Effects
                 rawTraction = 0.0;
 
             // Tighter decay: when rawTraction is near zero, snap _slipEma down
-            // quickly so the buzz ends within ~100 ms of grip recovery instead
-            // of ringing on for half a second.
+            // quickly so the buzz ends within ~20 ms of grip recovery instead
+            // of ringing on.
             if (rawTraction < 0.05)
             {
-                _slipEma *= 0.5;       // ~50% per tick → near-zero in 4 ticks
+                _slipEma *= 0.63;      // AC-rate 0.5/frame rescaled to the 500 Hz tick
                 if (_slipEma < 0.01) _slipEma = 0;
             }
             else
             {
-                double alpha = (rawTraction > _slipEma) ? 0.5 : 0.3;
+                // AC-rate 0.5 / 0.3 rescaled to the 500 Hz tick (see header).
+                double alpha = (rawTraction > _slipEma) ? 0.37 : 0.21;
                 _slipEma = _slipEma * (1 - alpha) + rawTraction * alpha;
             }
             _noise.Amp = (float)(_slipEma * 0.40 * Gain);
