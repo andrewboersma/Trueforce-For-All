@@ -3411,6 +3411,7 @@ namespace TrueforceForAll.Plugin
         private readonly SatForceModel _satModel = new SatForceModel { DropFloor = 0.20 };
         private float _pModeBSign    = 1f;     // BSIGN: flips SAT direction if Forza's slip sign is inverted vs the wheel
         private float _pModeBPeakRad = 0.12f;  // BPEAK: interim slip→utilization calibration (u = |slip| / peak)
+        private float _pModeBEmaMs   = 25f;    // BEMA: input smoothing time constant (raise to calm a noisy slip signal)
         private volatile float _lastSurgeAccel;   // m/s², cached in DispatchFrame
         // FFB-thread state (1 kHz): defensive input EMA (~25 ms) + stall ramp.
         private float _mbSlipEma;
@@ -3436,8 +3437,9 @@ namespace TrueforceForAll.Plugin
             if (_mbRamp <= 0f) return 0;
 
             // Smooth the INPUT, not the force (the validated reshape principle):
-            // ~25 ms EMA turns 60-80 Hz slip steps into <2% residual ripple.
-            float alpha = (float)(1.0 - Math.Exp(-dtMs / 25.0));
+            // the EMA turns 60-80 Hz slip steps into low residual ripple. BEMA
+            // raises the time constant when the game's slip signal is noisy.
+            float alpha = (float)(1.0 - Math.Exp(-dtMs / Math.Max(2f, _pModeBEmaMs)));
             _mbSlipEma += (_lastFrontSlipAngle - _mbSlipEma) * alpha;
 
             // Sign deadband so noise near zero can't chatter the force direction.
@@ -3729,6 +3731,12 @@ namespace TrueforceForAll.Plugin
                 case "BSPD":
                     _satModel.SpeedFullKmh = C(value, 10f, 200f);
                     return $"Mode B trail ramp: full SAT by {_satModel.SpeedFullKmh:0} km/h";
+                case "BRISE":
+                    _satModel.RiseGamma = C(value, 0.3f, 2f);
+                    return $"Mode B rise gamma = {_satModel.RiseGamma:0.00} (<1 = heavier in normal cornering)";
+                case "BEMA":
+                    _pModeBEmaMs = C(value, 5f, 100f);
+                    return $"Mode B input smoothing = {_pModeBEmaMs:0} ms (higher = calmer, laggier)";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);
                     return $"cur smoothing = {_device.FfbSmoothTimeConstantMs:0.0} ms";

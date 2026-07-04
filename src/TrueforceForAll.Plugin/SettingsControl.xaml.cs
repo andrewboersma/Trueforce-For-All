@@ -4194,7 +4194,8 @@ namespace TrueforceForAll.Plugin
                         || pn == "LEDS" || pn == "LEDONSET"
                         // Mode B (telemetry-synthesized force):
                         || pn == "MODEB" || pn == "BSIGN" || pn == "BSAT"
-                        || pn == "BPEAK" || pn == "BFLOOR" || pn == "BFULL" || pn == "BSPD")
+                        || pn == "BPEAK" || pn == "BFLOOR" || pn == "BFULL" || pn == "BSPD"
+                        || pn == "BRISE" || pn == "BEMA")
                     {
                         string st = _plugin.SetForzaFfbParam(pn, val);
                         AccessCodeBox.Text = string.Empty;
