@@ -7197,6 +7197,11 @@ namespace TrueforceForAll.Plugin
             { "FH4",                      new[] { "ForzaHorizon4" } },
             { "FH5",                      new[] { "ForzaHorizon5" } },
             { "FH6",                      new[] { "ForzaHorizon6" } },
+            // Forza Motorsport (2023): the exe is nothing like the game name
+            // (confirmed live on the Steam build, 2026-07-03), so the fuzzy
+            // matcher can never find it — audio capture reported "no supported
+            // game" for FM8 until this entry.
+            { "FM8",                      new[] { "forza_gaming.desktop.x64_release_final" } },
         });
 
         private static Dictionary<string, string> BuildExeLabels(Dictionary<string, string[]> games)
