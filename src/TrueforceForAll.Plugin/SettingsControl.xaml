@@ -874,6 +874,56 @@
                 </StackPanel>
             </StackPanel>
 
+            <!-- Synthesized FFB (Mode B): steering force computed from telemetry. -->
+            <Border Style="{StaticResource SectionHeaderBorder}" Margin="0,16,0,12"><TextBlock Text="Synthesized FFB (Mode B)" Style="{StaticResource SectionHeaderText}"/></Border>
+            <StackPanel Margin="0,0,0,16">
+                <CheckBox x:Name="ModeBEnabledCheck" Margin="0,0,0,4"
+                          Content="Synthesize steering force from telemetry"
+                          Checked="ModeBEnabledCheck_Changed" Unchecked="ModeBEnabledCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="0,0,0,10"
+                           Text="The wheel's force comes from our tire model (slip angle, load, speed) instead of the game's FFB. Auto-arms on Forza Motorsport only — run FM8 with its in-game TrueForce OFF so the plugin is the wheel's only writer. Other games keep their normal path."/>
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Strength:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBStrengthSlider" Minimum="0.1" Maximum="1.5" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.1" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBStrengthText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="1.00"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="Peak steering torque at the grip limit."/>
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Weight buildup:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBRiseSlider" Minimum="0.3" Maximum="1.5" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.1" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBRiseText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="0.50"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="How early weight arrives. Lower = heavier in normal cornering; 1.0 = force grows linearly to the limit."/>
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Grip peak (rad):" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBPeakSlider" Minimum="0.04" Maximum="0.30" SmallChange="0.005" LargeChange="0.02"
+                                TickFrequency="0.02" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBPeakText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="0.120"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="Slip angle where grip peaks and the wheel starts going light. Lower = heavier overall, earlier washout warning."/>
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Slide lightness:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBFloorSlider" Minimum="0.05" Maximum="1.0" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.1" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBFloorText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="0.20"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="Torque left once the front has fully let go. Lower = a more dramatic 'gone light' cue."/>
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Smoothing (ms):" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBSmoothSlider" Minimum="5" Maximum="100" SmallChange="5" LargeChange="10"
+                                TickFrequency="10" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBSmoothText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="40"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,0" Text="Input smoothing. Higher = calmer wheel, slightly laggier response."/>
+            </StackPanel>
+
             <!-- Effects -->
             <Border Style="{StaticResource SectionHeaderBorder}"><TextBlock Text="Effects" Style="{StaticResource SectionHeaderText}"/></Border>
 

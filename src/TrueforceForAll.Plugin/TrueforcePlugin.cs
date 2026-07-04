@@ -2077,6 +2077,10 @@ namespace TrueforceForAll.Plugin
                 Effects = _effects,
             };
 
+            // Load the persisted Mode B tunables into the live model (arming
+            // happens on game change, once _activeGame is known).
+            ApplyModeBFromSettings();
+
             _rpmLeds = new RpmLedController(msg => SimHub.Logging.Current.Info(msg));
 
             // EXPERIMENTAL: open the kernel-driver IOCTL channel ONLY when the
@@ -2534,6 +2538,9 @@ namespace TrueforceForAll.Plugin
             {
                 _activeGame = gameName;
                 SwapTelemetrySource(gameName);
+                // Re-arm/disarm Mode B for the new game (FM8 = synthesized
+                // force; everything else = the normal Mode A path).
+                ApplyModeBFromSettings();
                 // Auto-apply the bound game default, UNLESS the user is
                 // offline-editing a preset. In that case we don't clobber
                 // their in-progress edits; the SettingsControl banner stays
@@ -3418,6 +3425,39 @@ namespace TrueforceForAll.Plugin
         private float _mbRamp;
         private long  _mbPrevTicks;
 
+        /// <summary>Push the persisted Mode B settings into the live model and
+        /// (re)compute whether Mode B is armed: enabled in settings AND the
+        /// active game is FM8 (the one game where Mode A is impossible — see
+        /// TrueforceSettings.ModeBEnabled). Called at Init, on game change,
+        /// and from the settings UI; access codes remain the raw dev override
+        /// on top.</summary>
+        public void ApplyModeBFromSettings(bool save = false)
+        {
+            var s = Settings;
+            if (s == null) return;
+            _satModel.SatGain   = s.ModeBSatGain;
+            _satModel.RiseGamma = s.ModeBRiseGamma;
+            _satModel.DropFloor = s.ModeBDropFloor;
+            _pModeBPeakRad = s.ModeBPeakRad;
+            _pModeBEmaMs   = s.ModeBEmaMs;
+            _pModeBSign    = s.ModeBSign < 0 ? -1f : 1f;
+
+            bool want = s.ModeBEnabled && _activeGame == "FM8";
+            if (want && _forceModeB == 0)
+            {
+                // Clean engage: ramp from zero, EMA seeded from current slip.
+                _mbRamp = 0f;
+                _mbPrevTicks = 0;
+                _mbSlipEma = _lastFrontSlipAngle;
+            }
+            _forceModeB = want ? 1 : 0;
+
+            if (save)
+            {
+                try { this.SaveCommonSettings("GeneralSettings", Settings); } catch { }
+            }
+        }
+
         private short? ComputeModeBForce()
         {
             long now = Stopwatch.GetTimestamp();
@@ -3710,20 +3750,25 @@ namespace TrueforceForAll.Plugin
                         _mbSlipEma = _lastFrontSlipAngle;
                     }
                     _forceModeB = modeBOn ? 1 : 0;
+                    if (Settings != null) Settings.ModeBEnabled = modeBOn;
                     return modeBOn
                         ? "MODE B: force synthesized from telemetry (game FFB ignored). Run FM8 with its TrueForce OFF. Tune: BSAT/BPEAK/BFLOOR/BFULL/BSPD, BSIGN -1 if it pulls the wrong way."
                         : "MODE A: game-FFB mirror path restored.";
                 case "BSIGN":
                     _pModeBSign = value < 0 ? -1f : 1f;
+                    if (Settings != null) Settings.ModeBSign = _pModeBSign;
                     return $"Mode B SAT direction = {(_pModeBSign > 0 ? "+" : "-")} (flip if the wheel pulls INTO the slide)";
                 case "BSAT":
                     _satModel.SatGain = C(value, 0.05f, 1.5f);
+                    if (Settings != null) Settings.ModeBSatGain = (float)_satModel.SatGain;
                     return $"Mode B SAT gain = {_satModel.SatGain:0.00} (peak torque fraction)";
                 case "BPEAK":
                     _pModeBPeakRad = C(value, 0.04f, 0.30f);
+                    if (Settings != null) Settings.ModeBPeakRad = _pModeBPeakRad;
                     return $"Mode B grip peak = {_pModeBPeakRad:0.000} rad (u=1 at this slip angle)";
                 case "BFLOOR":
                     _satModel.DropFloor = C(value, 0.05f, 1f);
+                    if (Settings != null) Settings.ModeBDropFloor = (float)_satModel.DropFloor;
                     return $"Mode B drop floor = {_satModel.DropFloor:0.00} (torque left past the limit)";
                 case "BFULL":
                     _satModel.FullU = C(value, 1.1f, 3f);
@@ -3733,9 +3778,11 @@ namespace TrueforceForAll.Plugin
                     return $"Mode B trail ramp: full SAT by {_satModel.SpeedFullKmh:0} km/h";
                 case "BRISE":
                     _satModel.RiseGamma = C(value, 0.3f, 2f);
+                    if (Settings != null) Settings.ModeBRiseGamma = (float)_satModel.RiseGamma;
                     return $"Mode B rise gamma = {_satModel.RiseGamma:0.00} (<1 = heavier in normal cornering)";
                 case "BEMA":
                     _pModeBEmaMs = C(value, 5f, 100f);
+                    if (Settings != null) Settings.ModeBEmaMs = _pModeBEmaMs;
                     return $"Mode B input smoothing = {_pModeBEmaMs:0} ms (higher = calmer, laggier)";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);

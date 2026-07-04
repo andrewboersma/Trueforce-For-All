@@ -461,6 +461,23 @@ namespace TrueforceForAll.Plugin
                     DrsSustainedAmpText.Text        = drs.SustainedAmp.ToString("F2");
                     SelectWaveform(DrsSustainedWaveformCombo, drs.SustainedWaveform);
                 }
+                // Mode B (synthesized FFB) — global settings, not per-car.
+                var mbs = _plugin.Settings;
+                if (mbs != null && ModeBEnabledCheck != null)
+                {
+                    ModeBEnabledCheck.IsChecked = mbs.ModeBEnabled;
+                    ModeBStrengthSlider.Value   = mbs.ModeBSatGain;
+                    ModeBStrengthText.Text      = mbs.ModeBSatGain.ToString("F2");
+                    ModeBRiseSlider.Value       = mbs.ModeBRiseGamma;
+                    ModeBRiseText.Text          = mbs.ModeBRiseGamma.ToString("F2");
+                    ModeBPeakSlider.Value       = mbs.ModeBPeakRad;
+                    ModeBPeakText.Text          = mbs.ModeBPeakRad.ToString("F3");
+                    ModeBFloorSlider.Value      = mbs.ModeBDropFloor;
+                    ModeBFloorText.Text         = mbs.ModeBDropFloor.ToString("F2");
+                    ModeBSmoothSlider.Value     = mbs.ModeBEmaMs;
+                    ModeBSmoothText.Text        = mbs.ModeBEmaMs.ToString("F0");
+                }
+
                 // Collision (per-car overridable like the other effects)
                 var coll = _plugin.ActiveCollision;
                 if (coll != null && CollisionEnabledCheck != null)
@@ -3996,6 +4013,30 @@ namespace TrueforceForAll.Plugin
             _plugin.ActiveCollision.Enabled = CollisionEnabledCheck.IsChecked == true;
             Apply(EffectKind.Collision);
         }
+        // ---- Mode B (synthesized FFB): global settings, applied live ----
+        private void ModeBEnabledCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEvents || _plugin?.Settings == null) return;
+            _plugin.Settings.ModeBEnabled = ModeBEnabledCheck.IsChecked == true;
+            _plugin.ApplyModeBFromSettings(save: true);
+        }
+        private void ModeBSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_suppressEvents || _plugin?.Settings == null) return;
+            var s = _plugin.Settings;
+            s.ModeBSatGain   = (float)ModeBStrengthSlider.Value;
+            s.ModeBRiseGamma = (float)ModeBRiseSlider.Value;
+            s.ModeBPeakRad   = (float)ModeBPeakSlider.Value;
+            s.ModeBDropFloor = (float)ModeBFloorSlider.Value;
+            s.ModeBEmaMs     = (float)ModeBSmoothSlider.Value;
+            ModeBStrengthText.Text = s.ModeBSatGain.ToString("F2");
+            ModeBRiseText.Text     = s.ModeBRiseGamma.ToString("F2");
+            ModeBPeakText.Text     = s.ModeBPeakRad.ToString("F3");
+            ModeBFloorText.Text    = s.ModeBDropFloor.ToString("F2");
+            ModeBSmoothText.Text   = s.ModeBEmaMs.ToString("F0");
+            _plugin.ApplyModeBFromSettings(save: true);
+        }
+
         private void CollisionGainSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_suppressEvents || _plugin == null) return;

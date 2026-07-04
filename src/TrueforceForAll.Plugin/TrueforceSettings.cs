@@ -33,6 +33,22 @@ namespace TrueforceForAll.Plugin
         // and ignore MAIRA entirely.
         public bool MairaFfbPassthrough { get; set; } = true;
 
+        // ---- Mode B: telemetry-synthesized steering force (haptic-engine
+        // phase 4). The wheel's force comes from our tire model (slip angle,
+        // load, speed) instead of the game's FFB. Enabled by default but
+        // auto-arms ONLY on FM8 (SimHub GameName "FM8"), where the game's
+        // classic FFB is unavailable anyway (it rides the TrueForce stream we
+        // must fight for the wheel with); every other game keeps its normal
+        // Mode A path untouched. Defaults are the first on-wheel-tuned recipe
+        // (2026-07-03). ----
+        public bool  ModeBEnabled   { get; set; } = true;
+        public float ModeBSatGain   { get; set; } = 1.0f;    // peak torque fraction
+        public float ModeBRiseGamma { get; set; } = 0.5f;    // <1 = weight arrives in normal cornering
+        public float ModeBPeakRad   { get; set; } = 0.12f;   // slip angle at the grip peak (u = 1)
+        public float ModeBDropFloor { get; set; } = 0.20f;   // torque left past the limit
+        public float ModeBEmaMs     { get; set; } = 40f;     // input smoothing time constant
+        public float ModeBSign      { get; set; } = 1f;      // SAT direction (BSIGN; -1 flips)
+
         // Drive the wheel rim's RGB rev/shift LEDs from SimHub telemetry over
         // HID++ (separate channel from the Trueforce stream). Scoped to iRacing:
         // iRacing's native rev lights ride its Trueforce SDK hook, so MAIRA
