@@ -2888,6 +2888,11 @@ namespace TrueforceForAll.Plugin
             // actually reports it (AC), so the spring stays disengaged on
             // sources that don't (the freshness check in the provider).
             _lastSpeedKmh = (float)frame.SpeedKmh;
+            // Mode B synthesis input: longitudinal accel for the weight-
+            // transfer term. Written here (telemetry thread), read on the FFB
+            // thread; slip angle freshness (below) doubles as its gate.
+            if (frame.AccelerationSurge.HasValue)
+                _lastSurgeAccel = (float)frame.AccelerationSurge.Value;
             if (frame.SteeringAngle.HasValue)
             {
                 float newSteer = (float)frame.SteeringAngle.Value;
@@ -3395,15 +3400,83 @@ namespace TrueforceForAll.Plugin
         // only; a stale / non-Forza stamp passes the force through untouched).
         // The reshaper only attenuates (factor <= 1), so this can never grow the
         // force the game already sent. Runs on the FFB thread at ~1 kHz; cheap.
+        // ---------- Mode B: full force synthesis from telemetry ----------
+        // The game contributes NOTHING in this mode (run FM8 with its TrueForce
+        // off: the game then sends no FFB and no stream, and we are the wheel's
+        // only writer). Force = SatForceModel over slip-angle-derived
+        // utilization, with a stall ramp so telemetry loss decays the force
+        // instead of holding it. Toggle: "MODEB 1" / "MODEB 0" access code;
+        // tuning: BSAT / BPEAK / BFLOOR / BFULL / BSPD / BSIGN.
+        private volatile int _forceModeB;
+        private readonly SatForceModel _satModel = new SatForceModel { DropFloor = 0.20 };
+        private float _pModeBSign    = 1f;     // BSIGN: flips SAT direction if Forza's slip sign is inverted vs the wheel
+        private float _pModeBPeakRad = 0.12f;  // BPEAK: interim slip→utilization calibration (u = |slip| / peak)
+        private volatile float _lastSurgeAccel;   // m/s², cached in DispatchFrame
+        // FFB-thread state (1 kHz): defensive input EMA (~25 ms) + stall ramp.
+        private float _mbSlipEma;
+        private float _mbRamp;
+        private long  _mbPrevTicks;
+
+        private short? ComputeModeBForce()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long stamp = System.Threading.Interlocked.Read(ref _lastSlipAngleTicks);
+            if (stamp == 0) return null;                    // never saw telemetry: keepalive
+
+            double dtMs = _mbPrevTicks == 0 ? 1.0 : (now - _mbPrevTicks) * 1000.0 / Stopwatch.Frequency;
+            if (dtMs < 0.1) dtMs = 0.1; else if (dtMs > 50.0) dtMs = 50.0;
+            _mbPrevTicks = now;
+
+            // Stall ramp: fresh telemetry ramps force in over ~250 ms; stale
+            // (>150 ms without a slip sample) ramps out over ~100 ms. Never a
+            // step — also gives MODEB-on a soft engage from zero.
+            double ageMs = (now - stamp) * 1000.0 / Stopwatch.Frequency;
+            _mbRamp += ageMs > 150.0 ? (float)(-dtMs / 100.0) : (float)(dtMs / 250.0);
+            if (_mbRamp < 0f) _mbRamp = 0f; else if (_mbRamp > 1f) _mbRamp = 1f;
+            if (_mbRamp <= 0f) return 0;
+
+            // Smooth the INPUT, not the force (the validated reshape principle):
+            // ~25 ms EMA turns 60-80 Hz slip steps into <2% residual ripple.
+            float alpha = (float)(1.0 - Math.Exp(-dtMs / 25.0));
+            _mbSlipEma += (_lastFrontSlipAngle - _mbSlipEma) * alpha;
+
+            // Sign deadband so noise near zero can't chatter the force direction.
+            double slip = Math.Abs(_mbSlipEma) < 0.005 ? 0.0 : _mbSlipEma * _pModeBSign;
+
+            // Interim calibration until the PiecewiseCurve profiles land:
+            // utilization = |slip| / peak, peak anchored at the on-wheel
+            // validated 0.12 rad.
+            double u = Math.Abs(slip) / Math.Max(0.02, _pModeBPeakRad);
+
+            // Load, v1: longitudinal weight transfer only — braking (surge < 0)
+            // loads the front axle, throttle unloads it. ~0.35 of static per g.
+            double load01 = 1.0 - 0.35 * (_lastSurgeAccel / 9.81);
+
+            double f01 = _satModel.Force01(u, slip, load01, _lastSpeedKmh);
+            double v = f01 * _mbRamp * 32767.0;
+            if (v > short.MaxValue) v = short.MaxValue;
+            else if (v < short.MinValue) v = short.MinValue;
+            return (short)v;
+        }
+
         private short? MaybeReshapeFfb(short? target)
         {
-            if (!_forzaFfbProfileEnabled || !target.HasValue) return target;
+            bool modeB = _forceModeB != 0;
+            if (modeB)
+            {
+                // Mode B: the game-derived target is REPLACED by synthesis.
+                // The reshape and WEIGHT stages below are skipped (the model
+                // owns the force curve); centering and the damper still apply
+                // — they're wheel-side stability, not game-force conditioning.
+                target = ComputeModeBForce();
+            }
+            if ((!_forzaFfbProfileEnabled && !modeB) || !target.HasValue) return target;
             double v = target.Value;
 
             // 1) Slip-saturation reshape (needs a fresh slip angle; skipped when
             //    stale / non-Forza). Smooth the FACTOR, not the force, so the
             //    noisy ~140 Hz slip-angle signal can't step the force into jitter.
-            if (v != 0.0)
+            if (v != 0.0 && !modeB)
             {
                 long stamp = System.Threading.Interlocked.Read(ref _lastSlipAngleTicks);
                 if (stamp != 0)
@@ -3429,7 +3502,7 @@ namespace TrueforceForAll.Plugin
             //    value at the knee. That caps the center gain at KNEE^(gamma-1)
             //    (finite) while leaving the curve ABOVE the knee — the cornering
             //    range Andrew tuned — byte-identical. Continuous at the knee.
-            if (v != 0.0 && (_pWeightGamma < 0.999f || _pNoiseGate > 0f))
+            if (v != 0.0 && !modeB && (_pWeightGamma < 0.999f || _pNoiseGate > 0f))
             {
                 double sign = v < 0 ? -1.0 : 1.0;
                 double mag  = System.Math.Abs(v) / 32767.0;
@@ -3625,6 +3698,37 @@ namespace TrueforceForAll.Plugin
                 case "PEAK":
                     _satShaper.PeakSlipAngleRad = C(value, 0.02f, 0.30f);
                     return $"reshape peak = {_satShaper.PeakSlipAngleRad:0.00} rad";
+                case "MODEB":
+                    bool modeBOn = value >= 0.5f;
+                    if (modeBOn && _forceModeB == 0)
+                    {
+                        // Clean engage: ramp from zero, EMA from current slip.
+                        _mbRamp = 0f;
+                        _mbPrevTicks = 0;
+                        _mbSlipEma = _lastFrontSlipAngle;
+                    }
+                    _forceModeB = modeBOn ? 1 : 0;
+                    return modeBOn
+                        ? "MODE B: force synthesized from telemetry (game FFB ignored). Run FM8 with its TrueForce OFF. Tune: BSAT/BPEAK/BFLOOR/BFULL/BSPD, BSIGN -1 if it pulls the wrong way."
+                        : "MODE A: game-FFB mirror path restored.";
+                case "BSIGN":
+                    _pModeBSign = value < 0 ? -1f : 1f;
+                    return $"Mode B SAT direction = {(_pModeBSign > 0 ? "+" : "-")} (flip if the wheel pulls INTO the slide)";
+                case "BSAT":
+                    _satModel.SatGain = C(value, 0.05f, 1.5f);
+                    return $"Mode B SAT gain = {_satModel.SatGain:0.00} (peak torque fraction)";
+                case "BPEAK":
+                    _pModeBPeakRad = C(value, 0.04f, 0.30f);
+                    return $"Mode B grip peak = {_pModeBPeakRad:0.000} rad (u=1 at this slip angle)";
+                case "BFLOOR":
+                    _satModel.DropFloor = C(value, 0.05f, 1f);
+                    return $"Mode B drop floor = {_satModel.DropFloor:0.00} (torque left past the limit)";
+                case "BFULL":
+                    _satModel.FullU = C(value, 1.1f, 3f);
+                    return $"Mode B full-drop utilization = {_satModel.FullU:0.00}";
+                case "BSPD":
+                    _satModel.SpeedFullKmh = C(value, 10f, 200f);
+                    return $"Mode B trail ramp: full SAT by {_satModel.SpeedFullKmh:0} km/h";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);
                     return $"cur smoothing = {_device.FfbSmoothTimeConstantMs:0.0} ms";
