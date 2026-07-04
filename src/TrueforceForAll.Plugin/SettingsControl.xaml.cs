@@ -476,6 +476,10 @@ namespace TrueforceForAll.Plugin
                     ModeBFloorText.Text         = mbs.ModeBDropFloor.ToString("F2");
                     ModeBSmoothSlider.Value     = mbs.ModeBEmaMs;
                     ModeBSmoothText.Text        = mbs.ModeBEmaMs.ToString("F0");
+                    ModeBDamperSlider.Value     = mbs.ModeBDamper;
+                    ModeBDamperText.Text        = mbs.ModeBDamper.ToString("F2");
+                    ModeBCenterSlider.Value     = mbs.ModeBCenter;
+                    ModeBCenterText.Text        = mbs.ModeBCenter.ToString("F2");
                 }
 
                 // Collision (per-car overridable like the other effects)
@@ -4029,11 +4033,15 @@ namespace TrueforceForAll.Plugin
             s.ModeBPeakUtil  = (float)ModeBPeakSlider.Value;
             s.ModeBDropFloor = (float)ModeBFloorSlider.Value;
             s.ModeBEmaMs     = (float)ModeBSmoothSlider.Value;
+            s.ModeBDamper    = (float)ModeBDamperSlider.Value;
+            s.ModeBCenter    = (float)ModeBCenterSlider.Value;
             ModeBStrengthText.Text = s.ModeBSatGain.ToString("F2");
             ModeBRiseText.Text     = s.ModeBRiseGamma.ToString("F2");
             ModeBPeakText.Text     = s.ModeBPeakUtil.ToString("F2");
             ModeBFloorText.Text    = s.ModeBDropFloor.ToString("F2");
             ModeBSmoothText.Text   = s.ModeBEmaMs.ToString("F0");
+            ModeBDamperText.Text   = s.ModeBDamper.ToString("F2");
+            ModeBCenterText.Text   = s.ModeBCenter.ToString("F2");
             _plugin.ApplyModeBFromSettings(save: true);
         }
 
@@ -4236,7 +4244,7 @@ namespace TrueforceForAll.Plugin
                         // Mode B (telemetry-synthesized force):
                         || pn == "MODEB" || pn == "BSIGN" || pn == "BSAT"
                         || pn == "BPEAK" || pn == "BFLOOR" || pn == "BFULL" || pn == "BSPD"
-                        || pn == "BRISE" || pn == "BEMA")
+                        || pn == "BRISE" || pn == "BEMA" || pn == "BDAMP" || pn == "BCENTER")
                     {
                         string st = _plugin.SetForzaFfbParam(pn, val);
                         AccessCodeBox.Text = string.Empty;

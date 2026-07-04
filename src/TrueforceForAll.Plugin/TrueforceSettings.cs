@@ -48,6 +48,8 @@ namespace TrueforceForAll.Plugin
         public float ModeBDropFloor { get; set; } = 0.20f;   // torque left past the limit
         public float ModeBEmaMs     { get; set; } = 40f;     // input smoothing time constant
         public float ModeBSign      { get; set; } = 1f;      // SAT direction (BSIGN; -1 flips)
+        public float ModeBDamper    { get; set; } = 0.15f;   // wheel weight: velocity damping (Mode B only)
+        public float ModeBCenter    { get; set; } = 0.10f;   // wheel weight: speed-scaled centering (Mode B only)
 
         // Drive the wheel rim's RGB rev/shift LEDs from SimHub telemetry over
         // HID++ (separate channel from the Trueforce stream). Scoped to iRacing:

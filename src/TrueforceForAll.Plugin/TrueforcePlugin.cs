@@ -3425,6 +3425,13 @@ namespace TrueforceForAll.Plugin
         private float _pModeBSign    = 1f;     // BSIGN: flips SAT direction if Forza's slip sign is inverted vs the wheel
         private float _pModeBPeakU   = 1.0f;   // BPEAK: combined-slip value treated as the grip limit (u = combined / peak)
         private float _pModeBEmaMs   = 25f;    // BEMA: input smoothing time constant (raise to calm a noisy slip signal)
+        // Mode B wheel weight: its OWN damper/centering gains, used by the
+        // shared damper/center stages only while Mode B is active, so tuning
+        // FM8 weight can never disturb the Mode A (FH) values in _pDamperGain
+        // and _pCenterGain. Centering is speed-scaled by the model's trail
+        // ramp so a parked wheel isn't spring-loaded.
+        private float _pModeBDamperGain = 0.15f;   // BDAMP / "Wheel weight" slider
+        private float _pModeBCenterGain = 0.10f;   // BCENTER / "Centering" slider
         private volatile float _lastSurgeAccel;    // m/s², cached in DispatchFrame
         // Grip utilization source: the game's own per-tire combined slip
         // (front pair), NOT slip angle. Slip angle correlates with steering
@@ -3456,6 +3463,8 @@ namespace TrueforceForAll.Plugin
             _pModeBPeakU   = s.ModeBPeakUtil;
             _pModeBEmaMs   = s.ModeBEmaMs;
             _pModeBSign    = s.ModeBSign < 0 ? -1f : 1f;
+            _pModeBDamperGain = s.ModeBDamper;
+            _pModeBCenterGain = s.ModeBCenter;
 
             bool want = s.ModeBEnabled && _activeGame == "FM8";
             if (want && _forceModeB == 0)
@@ -3499,9 +3508,13 @@ namespace TrueforceForAll.Plugin
             _mbSlipEma += (_lastFrontSlipAngle - _mbSlipEma) * alpha;
             _mbGripEma += (_lastFrontCombined  - _mbGripEma) * alpha;
 
-            // Direction from the signed slip angle (deadband so noise near
-            // zero can't chatter the force direction).
-            double slip = Math.Abs(_mbSlipEma) < 0.005 ? 0.0 : _mbSlipEma * _pModeBSign;
+            // Direction: a SMOOTH blend through center. The first cut used a
+            // hard sign() with a deadband, which kicked the full model force
+            // on the first fraction of a degree off-center — the oscillation
+            // seed the second wheel test caught. Force now crosses zero
+            // continuously over ±0.03 rad of front slip.
+            double dir = _mbSlipEma * _pModeBSign / 0.03;
+            if (dir > 1.0) dir = 1.0; else if (dir < -1.0) dir = -1.0;
 
             // Utilization from the game's grip metric: combined slip with
             // ~1.0 = at the limit. BPEAK rescales where we treat the limit
@@ -3512,7 +3525,7 @@ namespace TrueforceForAll.Plugin
             // loads the front axle, throttle unloads it. ~0.35 of static per g.
             double load01 = 1.0 - 0.35 * (_lastSurgeAccel / 9.81);
 
-            double f01 = _satModel.Force01(u, slip, load01, _lastSpeedKmh);
+            double f01 = _satModel.Force01(u, 1.0, load01, _lastSpeedKmh) * dir;
             double v = f01 * _mbRamp * 32767.0;
             if (v > short.MaxValue) v = short.MaxValue;
             else if (v < short.MinValue) v = short.MinValue;
@@ -3588,12 +3601,17 @@ namespace TrueforceForAll.Plugin
             //    feel driven through the Trueforce cur channel. Same sign
             //    convention as the stationary spring; a negative CENTER flips the
             //    direction if Forza's steer sign is reversed on this wheel.
-            if (_pCenterGain != 0f)
+            // Mode B uses its own weight gains (speed-scaled centering) so FM8
+            // tuning never disturbs the Mode A (FH) values.
+            float centerGain = modeB
+                ? _pModeBCenterGain * (float)Math.Min(_lastSpeedKmh / Math.Max(1.0, _satModel.SpeedFullKmh), 1.0)
+                : _pCenterGain;
+            if (centerGain != 0f)
             {
                 float steer = _lastSteerNorm;
                 if (steer > 1f) steer = 1f; else if (steer < -1f) steer = -1f;
                 float dir = steer > 0f ? 1f : -1f;
-                v += _pCenterGain * System.Math.Abs(steer) * dir * 32767.0;
+                v += centerGain * System.Math.Abs(steer) * dir * 32767.0;
             }
 
             // 4) Velocity damper. Adds a torque opposing wheel motion so the
@@ -3609,7 +3627,8 @@ namespace TrueforceForAll.Plugin
             //    physical steer shares the game-steer sign (corr 0.999), so a
             //    force that OPPOSES velocity is +Kd*vel (the original `-=` was
             //    anti-damping and grew the oscillation). Clamped to half scale.
-            if (_pDamperGain != 0f)
+            float damperGain = modeB ? _pModeBDamperGain : _pDamperGain;
+            if (damperGain != 0f)
             {
                 // Prefer the physical wheel velocity; fall back to the telemetry
                 // velocity if the HID reader is absent or stale.
@@ -3654,7 +3673,7 @@ namespace TrueforceForAll.Plugin
                     gate = 1f + _pDamperCenterBoost * taper;
                 }
 
-                double damp = _pDamperGain * gate * vel * 32767.0;
+                double damp = damperGain * gate * vel * 32767.0;
                 if (damp > 16383.0) damp = 16383.0;
                 else if (damp < -16383.0) damp = -16383.0;
                 v += damp;
@@ -3803,6 +3822,14 @@ namespace TrueforceForAll.Plugin
                     _pModeBEmaMs = C(value, 5f, 100f);
                     if (Settings != null) Settings.ModeBEmaMs = _pModeBEmaMs;
                     return $"Mode B input smoothing = {_pModeBEmaMs:0} ms (higher = calmer, laggier)";
+                case "BDAMP":
+                    _pModeBDamperGain = C(value, 0f, 0.6f);
+                    if (Settings != null) Settings.ModeBDamper = _pModeBDamperGain;
+                    return $"Mode B wheel weight (damping) = {_pModeBDamperGain:0.00}";
+                case "BCENTER":
+                    _pModeBCenterGain = C(value, 0f, 0.5f);
+                    if (Settings != null) Settings.ModeBCenter = _pModeBCenterGain;
+                    return $"Mode B centering = {_pModeBCenterGain:0.00} (speed-scaled)";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);
                     return $"cur smoothing = {_device.FfbSmoothTimeConstantMs:0.0} ms";
