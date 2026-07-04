@@ -900,12 +900,12 @@
                 <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="How early weight arrives. Lower = heavier in normal cornering; 1.0 = force grows linearly to the limit."/>
                 <Grid Margin="0,0,0,2">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Grip peak (rad):" Style="{StaticResource LabelText}"/>
-                    <Slider     Grid.Column="1" x:Name="ModeBPeakSlider" Minimum="0.04" Maximum="0.30" SmallChange="0.005" LargeChange="0.02"
-                                TickFrequency="0.02" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" x:Name="ModeBPeakText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="0.120"/>
+                    <TextBlock Grid.Column="0" Text="Grip limit:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBPeakSlider" Minimum="0.4" Maximum="2.0" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.1" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBPeakText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="1.00"/>
                 </Grid>
-                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="Slip angle where grip peaks and the wheel starts going light. Lower = heavier overall, earlier washout warning."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="Where the game's combined-slip metric counts as the grip limit (1.0 = Forza's own limit). Lower = the wheel peaks and washes out earlier."/>
                 <Grid Margin="0,0,0,2">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="Slide lightness:" Style="{StaticResource LabelText}"/>

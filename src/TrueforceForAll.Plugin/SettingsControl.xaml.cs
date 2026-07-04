@@ -470,8 +470,8 @@ namespace TrueforceForAll.Plugin
                     ModeBStrengthText.Text      = mbs.ModeBSatGain.ToString("F2");
                     ModeBRiseSlider.Value       = mbs.ModeBRiseGamma;
                     ModeBRiseText.Text          = mbs.ModeBRiseGamma.ToString("F2");
-                    ModeBPeakSlider.Value       = mbs.ModeBPeakRad;
-                    ModeBPeakText.Text          = mbs.ModeBPeakRad.ToString("F3");
+                    ModeBPeakSlider.Value       = mbs.ModeBPeakUtil;
+                    ModeBPeakText.Text          = mbs.ModeBPeakUtil.ToString("F2");
                     ModeBFloorSlider.Value      = mbs.ModeBDropFloor;
                     ModeBFloorText.Text         = mbs.ModeBDropFloor.ToString("F2");
                     ModeBSmoothSlider.Value     = mbs.ModeBEmaMs;
@@ -4026,12 +4026,12 @@ namespace TrueforceForAll.Plugin
             var s = _plugin.Settings;
             s.ModeBSatGain   = (float)ModeBStrengthSlider.Value;
             s.ModeBRiseGamma = (float)ModeBRiseSlider.Value;
-            s.ModeBPeakRad   = (float)ModeBPeakSlider.Value;
+            s.ModeBPeakUtil  = (float)ModeBPeakSlider.Value;
             s.ModeBDropFloor = (float)ModeBFloorSlider.Value;
             s.ModeBEmaMs     = (float)ModeBSmoothSlider.Value;
             ModeBStrengthText.Text = s.ModeBSatGain.ToString("F2");
             ModeBRiseText.Text     = s.ModeBRiseGamma.ToString("F2");
-            ModeBPeakText.Text     = s.ModeBPeakRad.ToString("F3");
+            ModeBPeakText.Text     = s.ModeBPeakUtil.ToString("F2");
             ModeBFloorText.Text    = s.ModeBDropFloor.ToString("F2");
             ModeBSmoothText.Text   = s.ModeBEmaMs.ToString("F0");
             _plugin.ApplyModeBFromSettings(save: true);

@@ -44,7 +44,7 @@ namespace TrueforceForAll.Plugin
         public bool  ModeBEnabled   { get; set; } = true;
         public float ModeBSatGain   { get; set; } = 1.0f;    // peak torque fraction
         public float ModeBRiseGamma { get; set; } = 0.5f;    // <1 = weight arrives in normal cornering
-        public float ModeBPeakRad   { get; set; } = 0.12f;   // slip angle at the grip peak (u = 1)
+        public float ModeBPeakUtil  { get; set; } = 1.0f;    // combined-slip value treated as the grip limit
         public float ModeBDropFloor { get; set; } = 0.20f;   // torque left past the limit
         public float ModeBEmaMs     { get; set; } = 40f;     // input smoothing time constant
         public float ModeBSign      { get; set; } = 1f;      // SAT direction (BSIGN; -1 flips)

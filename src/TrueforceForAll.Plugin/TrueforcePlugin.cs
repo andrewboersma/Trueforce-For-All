@@ -2895,11 +2895,17 @@ namespace TrueforceForAll.Plugin
             // actually reports it (AC), so the spring stays disengaged on
             // sources that don't (the freshness check in the provider).
             _lastSpeedKmh = (float)frame.SpeedKmh;
-            // Mode B synthesis input: longitudinal accel for the weight-
-            // transfer term. Written here (telemetry thread), read on the FFB
-            // thread; slip angle freshness (below) doubles as its gate.
+            // Mode B synthesis inputs: longitudinal accel for the weight-
+            // transfer term, and the front-pair combined slip as the grip
+            // utilization source. Written here (telemetry thread), read on
+            // the FFB thread; slip angle freshness (below) doubles as the
+            // gate for all of them.
             if (frame.AccelerationSurge.HasValue)
                 _lastSurgeAccel = (float)frame.AccelerationSurge.Value;
+            if (frame.HasTireQuads)
+                _lastFrontCombined = (float)Math.Abs(frame.TireCombinedSlip.FrontAvg);
+            else if (frame.WheelSlip.HasValue)
+                _lastFrontCombined = (float)frame.WheelSlip.Value;   // degraded: max-abs all four
             if (frame.SteeringAngle.HasValue)
             {
                 float newSteer = (float)frame.SteeringAngle.Value;
@@ -3417,11 +3423,20 @@ namespace TrueforceForAll.Plugin
         private volatile int _forceModeB;
         private readonly SatForceModel _satModel = new SatForceModel { DropFloor = 0.20 };
         private float _pModeBSign    = 1f;     // BSIGN: flips SAT direction if Forza's slip sign is inverted vs the wheel
-        private float _pModeBPeakRad = 0.12f;  // BPEAK: interim slip→utilization calibration (u = |slip| / peak)
+        private float _pModeBPeakU   = 1.0f;   // BPEAK: combined-slip value treated as the grip limit (u = combined / peak)
         private float _pModeBEmaMs   = 25f;    // BEMA: input smoothing time constant (raise to calm a noisy slip signal)
-        private volatile float _lastSurgeAccel;   // m/s², cached in DispatchFrame
-        // FFB-thread state (1 kHz): defensive input EMA (~25 ms) + stall ramp.
-        private float _mbSlipEma;
+        private volatile float _lastSurgeAccel;    // m/s², cached in DispatchFrame
+        // Grip utilization source: the game's own per-tire combined slip
+        // (front pair), NOT slip angle. Slip angle correlates with steering
+        // input — a slip-angle threshold makes "grip" break at a fixed wheel
+        // angle regardless of actual tire state (first wheel test caught
+        // this). Combined slip is Forza's tire model's own limit metric
+        // (~1.0 = at the limit, load/surface/speed baked in); slip angle
+        // keeps exactly one job here: the force DIRECTION.
+        private volatile float _lastFrontCombined;
+        // FFB-thread state (1 kHz): defensive input EMAs + stall ramp.
+        private float _mbSlipEma;      // signed slip angle (direction only)
+        private float _mbGripEma;      // front combined slip (magnitude)
         private float _mbRamp;
         private long  _mbPrevTicks;
 
@@ -3438,17 +3453,18 @@ namespace TrueforceForAll.Plugin
             _satModel.SatGain   = s.ModeBSatGain;
             _satModel.RiseGamma = s.ModeBRiseGamma;
             _satModel.DropFloor = s.ModeBDropFloor;
-            _pModeBPeakRad = s.ModeBPeakRad;
+            _pModeBPeakU   = s.ModeBPeakUtil;
             _pModeBEmaMs   = s.ModeBEmaMs;
             _pModeBSign    = s.ModeBSign < 0 ? -1f : 1f;
 
             bool want = s.ModeBEnabled && _activeGame == "FM8";
             if (want && _forceModeB == 0)
             {
-                // Clean engage: ramp from zero, EMA seeded from current slip.
+                // Clean engage: ramp from zero, EMAs seeded from current state.
                 _mbRamp = 0f;
                 _mbPrevTicks = 0;
                 _mbSlipEma = _lastFrontSlipAngle;
+                _mbGripEma = _lastFrontCombined;
             }
             _forceModeB = want ? 1 : 0;
 
@@ -3476,19 +3492,21 @@ namespace TrueforceForAll.Plugin
             if (_mbRamp < 0f) _mbRamp = 0f; else if (_mbRamp > 1f) _mbRamp = 1f;
             if (_mbRamp <= 0f) return 0;
 
-            // Smooth the INPUT, not the force (the validated reshape principle):
-            // the EMA turns 60-80 Hz slip steps into low residual ripple. BEMA
-            // raises the time constant when the game's slip signal is noisy.
+            // Smooth the INPUTS, not the force (the validated reshape
+            // principle). BEMA raises the time constant when the game's slip
+            // signals are noisy.
             float alpha = (float)(1.0 - Math.Exp(-dtMs / Math.Max(2f, _pModeBEmaMs)));
             _mbSlipEma += (_lastFrontSlipAngle - _mbSlipEma) * alpha;
+            _mbGripEma += (_lastFrontCombined  - _mbGripEma) * alpha;
 
-            // Sign deadband so noise near zero can't chatter the force direction.
+            // Direction from the signed slip angle (deadband so noise near
+            // zero can't chatter the force direction).
             double slip = Math.Abs(_mbSlipEma) < 0.005 ? 0.0 : _mbSlipEma * _pModeBSign;
 
-            // Interim calibration until the PiecewiseCurve profiles land:
-            // utilization = |slip| / peak, peak anchored at the on-wheel
-            // validated 0.12 rad.
-            double u = Math.Abs(slip) / Math.Max(0.02, _pModeBPeakRad);
+            // Utilization from the game's grip metric: combined slip with
+            // ~1.0 = at the limit. BPEAK rescales where we treat the limit
+            // (until the PiecewiseCurve calibration lands).
+            double u = _mbGripEma / Math.Max(0.2f, _pModeBPeakU);
 
             // Load, v1: longitudinal weight transfer only — braking (surge < 0)
             // loads the front axle, throttle unloads it. ~0.35 of static per g.
@@ -3744,10 +3762,11 @@ namespace TrueforceForAll.Plugin
                     bool modeBOn = value >= 0.5f;
                     if (modeBOn && _forceModeB == 0)
                     {
-                        // Clean engage: ramp from zero, EMA from current slip.
+                        // Clean engage: ramp from zero, EMAs from current state.
                         _mbRamp = 0f;
                         _mbPrevTicks = 0;
                         _mbSlipEma = _lastFrontSlipAngle;
+                        _mbGripEma = _lastFrontCombined;
                     }
                     _forceModeB = modeBOn ? 1 : 0;
                     if (Settings != null) Settings.ModeBEnabled = modeBOn;
@@ -3763,9 +3782,9 @@ namespace TrueforceForAll.Plugin
                     if (Settings != null) Settings.ModeBSatGain = (float)_satModel.SatGain;
                     return $"Mode B SAT gain = {_satModel.SatGain:0.00} (peak torque fraction)";
                 case "BPEAK":
-                    _pModeBPeakRad = C(value, 0.04f, 0.30f);
-                    if (Settings != null) Settings.ModeBPeakRad = _pModeBPeakRad;
-                    return $"Mode B grip peak = {_pModeBPeakRad:0.000} rad (u=1 at this slip angle)";
+                    _pModeBPeakU = C(value, 0.4f, 2.0f);
+                    if (Settings != null) Settings.ModeBPeakUtil = _pModeBPeakU;
+                    return $"Mode B grip limit = combined slip {_pModeBPeakU:0.00} (u=1 there)";
                 case "BFLOOR":
                     _satModel.DropFloor = C(value, 0.05f, 1f);
                     if (Settings != null) Settings.ModeBDropFloor = (float)_satModel.DropFloor;
