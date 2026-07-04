@@ -71,13 +71,18 @@ namespace TrueforceForAll.Core
             Ducking.RevLimiter   = RevLimiter;
             Ducking.Airborne     = Airborne;
 
-            Loop = new EngineLoop(Mixer, Ducking, Sink);
+            Loop = new EngineLoop(Mixer, Ducking, Sink,
+                new FrameResampler(1_000_000))       // fixtures run on a µs clock
+            {
+                Effects = Effects,
+            };
         }
 
         /// <summary>Replay a capture end to end. For every fixture row: emit it
-        /// (enrich + effect fan-out, mirroring DispatchFrame) then run one
-        /// engine tick per elapsed fixture millisecond until the next row.
-        /// Returns total engine ticks run.</summary>
+        /// (enrich + ingest into the engine's resampler, mirroring
+        /// DispatchFrame) then run one engine tick per elapsed fixture
+        /// millisecond; effects tick at 500 Hz inside the loop, exactly as
+        /// production. Returns total engine ticks run.</summary>
         public long Run(CsvFrameReader.Capture capture)
         {
             // Deterministic noise: reseed every effect's oscillators so two
@@ -103,15 +108,13 @@ namespace TrueforceForAll.Core
                 };
                 FrameEnricher.Enrich(ref f, sourceIsEnhanced: true, overlay,
                                      suppressRedlineOverlay: false);
-                for (int i = 0; i < Effects.Length; i++)
-                {
-                    try { Effects[i].OnTelemetry(f); } catch { }
-                }
+                Loop.IngestFrame(in f);
             };
 
             long ticks = 0;
             var buf = new float[EngineLoop.BatchSamples];
             long lastUs = capture.Rows.Count > 0 ? capture.Rows[0].TUs : 0;
+            long clockUs = lastUs;
 
             while (source.StepOne())
             {
@@ -120,7 +123,8 @@ namespace TrueforceForAll.Core
                 lastUs = nowUs;
                 for (long t = 0; t < dtMs; t++)
                 {
-                    Loop.RunOneTick(buf, DuckDepth, DuckAttackMs, DuckReleaseMs);
+                    clockUs += 1000;   // one engine tick = 1 ms of fixture time
+                    Loop.RunOneTick(buf, clockUs, DuckDepth, DuckAttackMs, DuckReleaseMs);
                     DuckL0Trace.Add(Ducking.DuckL0);
                     ticks++;
                 }

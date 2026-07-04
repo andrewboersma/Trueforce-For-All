@@ -12,6 +12,7 @@
 // buffer, resampler, 500 Hz effect ticking); phase 0c is the move-only home.
 
 using System;
+using TrueforceForAll.Plugin.Effects;
 
 namespace TrueforceForAll.Core
 {
@@ -30,6 +31,11 @@ namespace TrueforceForAll.Core
         /// one 1 ms device packet per tick.</summary>
         public const int BatchSamples = 4;
 
+        /// <summary>Effects tick every Nth engine tick: 1 kHz loop / 2 =
+        /// 500 Hz effect updates (the spec's 400 Hz floor, and it divides the
+        /// device rate exactly).</summary>
+        public const int EffectTickDivisor = 2;
+
         // Float-space silence floor. Samples with |v| < this are zeroed so the
         // u16 conversion produces exactly 0x8000 — TrueforceDevice's silence
         // detection requires exact-center samples to choose the keepalive
@@ -40,27 +46,61 @@ namespace TrueforceForAll.Core
         private readonly Mixer _mixer;
         private readonly DuckingController _ducking;   // may be null (bare rigs)
         private readonly ISampleSink _sink;
+        private readonly FrameResampler _resampler;    // may be null (legacy rigs)
+        private long _tick;
 
-        public EngineLoop(Mixer mixer, DuckingController ducking, ISampleSink sink)
+        /// <summary>The effects ticked at 500 Hz with resampled frames.
+        /// Assigned by the host after construction (the plugin builds effects
+        /// after its settings load). Null/empty = no effect ticking (phase-0c
+        /// behavior, where the host fans OnTelemetry out itself).</summary>
+        public TelemetryEffect[] Effects;
+
+        public EngineLoop(Mixer mixer, DuckingController ducking, ISampleSink sink,
+                          FrameResampler resampler = null)
         {
-            _mixer   = mixer ?? throw new ArgumentNullException(nameof(mixer));
-            _ducking = ducking;
-            _sink    = sink ?? throw new ArgumentNullException(nameof(sink));
+            _mixer     = mixer ?? throw new ArgumentNullException(nameof(mixer));
+            _ducking   = ducking;
+            _sink      = sink ?? throw new ArgumentNullException(nameof(sink));
+            _resampler = resampler;
         }
 
-        /// <summary>One engine tick: ducking → render → silence floor → push.
-        /// <paramref name="buf"/> is caller-owned scratch (≥ BatchSamples) so
-        /// the production loop keeps its single long-lived buffer. Exceptions
-        /// from ducking/render are contained: the batch is cleared and pushed
-        /// as silence so one bad frame can't kill the stream (the caller owns
-        /// logging policy via <paramref name="onRenderError"/>). Exceptions
-        /// from the sink propagate — the production loop treats a dead device
-        /// as its shutdown signal.</summary>
-        public void RunOneTick(float[] buf, float duckDepth, float duckAttackMs, float duckReleaseMs,
+        /// <summary>Source thread: hand a (already enriched) frame to the
+        /// engine. Replaces the host's direct OnTelemetry fan-out: effects now
+        /// see fixed-rate resampled frames on the engine thread, which also
+        /// puts Tick and RenderAdd on the SAME thread.</summary>
+        public void IngestFrame(in TelemetryFrame frame) => _resampler?.Ingest(in frame);
+
+        /// <summary>Diagnostics: the resampler, if this loop owns one.</summary>
+        public FrameResampler Resampler => _resampler;
+
+        /// <summary>One engine tick: [every 2nd tick: resample → effects tick]
+        /// → ducking → render → silence floor → push. <paramref name="nowTicks"/>
+        /// is the clock in the resampler's tick units (Stopwatch in production,
+        /// the fixture's virtual clock in the harness). <paramref name="buf"/>
+        /// is caller-owned scratch (≥ BatchSamples). Exceptions from effects /
+        /// ducking / render are contained (batch pushed as silence, caller owns
+        /// logging); sink exceptions propagate — a dead device is the
+        /// production loop's shutdown signal.</summary>
+        public void RunOneTick(float[] buf, long nowTicks,
+                               float duckDepth, float duckAttackMs, float duckReleaseMs,
                                Action<Exception> onRenderError = null)
         {
             try
             {
+                _tick++;
+                if (_resampler != null && (_tick % EffectTickDivisor) == 0)
+                {
+                    var fx = Effects;
+                    if (fx != null && _resampler.TrySample(nowTicks, out var frame))
+                    {
+                        for (int i = 0; i < fx.Length; i++)
+                        {
+                            try { fx[i].OnTelemetry(frame); }
+                            catch { /* one bad effect must not starve the rest */ }
+                        }
+                    }
+                }
+
                 _ducking?.Update(duckDepth, duckAttackMs, duckReleaseMs);
                 _mixer.Render(buf, BatchSamples);
                 for (int i = 0; i < BatchSamples; i++)

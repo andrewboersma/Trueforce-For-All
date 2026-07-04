@@ -2071,7 +2071,11 @@ namespace TrueforceForAll.Plugin
             _ducking.Collision    = Collision;
             _ducking.RevLimiter   = RevLimiter;
             _ducking.Airborne     = Airborne;
-            _engineLoop = new EngineLoop(_mixer, _ducking, new DeviceSink(this));
+            _engineLoop = new EngineLoop(_mixer, _ducking, new DeviceSink(this),
+                new FrameResampler(Stopwatch.Frequency))
+            {
+                Effects = _effects,
+            };
 
             _rpmLeds = new RpmLedController(msg => SimHub.Logging.Current.Info(msg));
 
@@ -2937,17 +2941,12 @@ namespace TrueforceForAll.Plugin
             if (_audio != null)
                 _audio.ThrottleNormalized = (float)frame.Throttle01;
 
-            if (_effects != null)
-            {
-                for (int i = 0; i < _effects.Length; i++)
-                {
-                    try { _effects[i].OnTelemetry(frame); }
-                    catch (Exception ex)
-                    {
-                        SimHub.Logging.Current.Error($"[Trueforce] {_effects[i].Name} telemetry error", ex);
-                    }
-                }
-            }
+            // Phase 1: effects no longer tick here on the telemetry thread.
+            // The enriched frame goes to the engine's resampler; effects tick
+            // at a fixed 500 Hz on the producer thread with interpolated /
+            // predicted frames (see FrameResampler), which also puts their
+            // state updates on the same thread as RenderAdd.
+            _engineLoop?.IngestFrame(in frame);
 
             // Rim rev/shift LEDs. Independent HID++ channel; can't disturb our
             // cur-based FFB or the ep3 stream even when it shares the wheel with
@@ -7496,7 +7495,7 @@ namespace TrueforceForAll.Plugin
                     // Keep the ducker's audio ref current: the capture source
                     // is created after Init and can be retargeted live.
                     _ducking.Audio = _audio;
-                    _engineLoop.RunOneTick(buf,
+                    _engineLoop.RunOneTick(buf, Stopwatch.GetTimestamp(),
                         Settings?.DuckDepth     ?? 0.5f,
                         Settings?.DuckAttackMs  ?? 5.0f,
                         Settings?.DuckReleaseMs ?? 80.0f,
