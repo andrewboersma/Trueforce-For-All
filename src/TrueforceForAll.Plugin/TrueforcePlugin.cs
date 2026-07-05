@@ -3461,6 +3461,7 @@ namespace TrueforceForAll.Plugin
         private float _mbSlipEma;      // signed slip angle (direction only)
         private float _mbGripEma;      // front combined slip (magnitude)
         private float _mbGripRearEma;  // rear combined slip (magnitude)
+        private float _mbOverEma;      // rear-excess, asymmetric attack/release
         private float _mbRamp;
         private long  _mbPrevTicks;
 
@@ -3494,6 +3495,7 @@ namespace TrueforceForAll.Plugin
                 _mbSlipEma = _lastFrontSlipAngle;
                 _mbGripEma = _lastFrontCombined;
                 _mbGripRearEma = _lastRearCombined;
+                _mbOverEma = 0f;
             }
             _forceModeB = want ? 1 : 0;
 
@@ -3551,10 +3553,19 @@ namespace TrueforceForAll.Plugin
             // with lateral g on top of the SAT curve; rear utilization excess
             // over the front adds counter torque in the (sign-verified) front
             // slip direction, trail-gated so launch wheelspin stays quiet.
+            // The excess gets its own ASYMMETRIC smoothing on top of the
+            // input EMAs: attack at BEMA (the cue must arrive in time to
+            // catch), release at 4x BEMA so re-grip hands torque back to the
+            // SAT term over ~150 ms instead of stepping (third wheel test:
+            // "no traction then TRACTION").
+            double rawOver = Math.Max(0.0, uRear - u);
+            float overTau = Math.Max(2f, _pModeBEmaMs) * (rawOver > _mbOverEma ? 1f : 4f);
+            _mbOverEma += (float)((rawOver - _mbOverEma) * (1.0 - Math.Exp(-dtMs / overTau)));
+
             double sat = _satModel.Force01(u, 1.0, load01, _lastSpeedKmh) * dir;
             double trail = Math.Min(Math.Max((double)_lastSpeedKmh, 0.0) / Math.Max(1.0, _satModel.SpeedFullKmh), 1.0);
             double f01 = ModeBComposer.Compose(
-                sat, dir, u, uRear,
+                sat, dir, _mbOverEma,
                 latG: Math.Abs(_lastSwayAccel) / 9.81, latGain: _pModeBLatGain,
                 counterGain: _pModeBCounterGain, trail01: trail);
             double v = f01 * _mbRamp * 32767.0;
@@ -3818,6 +3829,7 @@ namespace TrueforceForAll.Plugin
                         _mbSlipEma = _lastFrontSlipAngle;
                         _mbGripEma = _lastFrontCombined;
                         _mbGripRearEma = _lastRearCombined;
+                        _mbOverEma = 0f;
                     }
                     _forceModeB = modeBOn ? 1 : 0;
                     if (Settings != null) Settings.ModeBEnabled = modeBOn;

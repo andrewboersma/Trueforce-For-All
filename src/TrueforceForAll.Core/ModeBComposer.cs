@@ -41,22 +41,28 @@ namespace TrueforceForAll.Core
         /// term plus the per-axle feel terms.
         /// <paramref name="satSigned"/>: SatForceModel output × direction, [-1, 1].
         /// <paramref name="dir"/>: smooth signed direction blend, [-1, 1].
-        /// <paramref name="uFront"/>/<paramref name="uRear"/>: axle grip utilizations (≥ 0).
+        /// <paramref name="overExcess"/>: rear utilization excess over the
+        /// front (≥ 0), temporally smoothed by the caller — the composer owns
+        /// only the SHAPE. Smoothstepped over (0 .. OverCap): zero slope at
+        /// onset, so a grazing rear slide barely registers and the pull
+        /// builds progressively instead of snapping in (third wheel test:
+        /// "no traction then TRACTION").
         /// <paramref name="latG"/>: |lateral acceleration| in g (≥ 0).
         /// <paramref name="latGain"/>: cornering-weight gain (0 = off).
         /// <paramref name="counterGain"/>: slide counter-force gain (0 = off).
         /// <paramref name="trail01"/>: speed trail ramp, 0 parked → 1 at speed.</summary>
         public static double Compose(
             double satSigned, double dir,
-            double uFront, double uRear,
+            double overExcess,
             double latG, double latGain,
             double counterGain, double trail01)
         {
             double latMult = 1.0 + Math.Max(0.0, latGain) * Math.Min(Math.Max(latG, 0.0), LatGCap);
 
-            double over = Math.Max(0.0, uRear - uFront);
+            double t = Math.Min(Math.Max(overExcess, 0.0), OverCap) / OverCap;
+            double shaped = t * t * (3.0 - 2.0 * t);      // C1 onset and saturation
             double counter = Math.Max(0.0, counterGain)
-                           * Math.Min(over, OverCap)
+                           * shaped
                            * dir
                            * Math.Min(Math.Max(trail01, 0.0), 1.0);
 
