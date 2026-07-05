@@ -2902,10 +2902,20 @@ namespace TrueforceForAll.Plugin
             // gate for all of them.
             if (frame.AccelerationSurge.HasValue)
                 _lastSurgeAccel = (float)frame.AccelerationSurge.Value;
+            if (frame.AccelerationSway.HasValue)
+                _lastSwayAccel = (float)frame.AccelerationSway.Value;
             if (frame.HasTireQuads)
+            {
                 _lastFrontCombined = (float)Math.Abs(frame.TireCombinedSlip.FrontAvg);
+                _lastRearCombined  = (float)Math.Abs(frame.TireCombinedSlip.RearAvg);
+            }
             else if (frame.WheelSlip.HasValue)
-                _lastFrontCombined = (float)frame.WheelSlip.Value;   // degraded: max-abs all four
+            {
+                // Degraded (no quads): rear mirrors front so the rear-excess
+                // counter term stays exactly zero rather than firing on noise.
+                _lastFrontCombined = (float)frame.WheelSlip.Value;   // max-abs all four
+                _lastRearCombined  = _lastFrontCombined;
+            }
             if (frame.SteeringAngle.HasValue)
             {
                 float newSteer = (float)frame.SteeringAngle.Value;
@@ -3432,7 +3442,12 @@ namespace TrueforceForAll.Plugin
         // ramp so a parked wheel isn't spring-loaded.
         private float _pModeBDamperGain = 0.15f;   // BDAMP / "Wheel weight" slider
         private float _pModeBCenterGain = 0.10f;   // BCENTER / "Centering" slider
+        // Per-axle feel terms (ModeBComposer): cornering weight from lateral
+        // g, counter torque from rear utilization excess over the front.
+        private float _pModeBLatGain     = 0.6f;   // BLAT / "Cornering weight" slider
+        private float _pModeBCounterGain = 0.5f;   // BCS  / "Slide counter-force" slider
         private volatile float _lastSurgeAccel;    // m/s², cached in DispatchFrame
+        private volatile float _lastSwayAccel;     // m/s² lateral, cached in DispatchFrame
         // Grip utilization source: the game's own per-tire combined slip
         // (front pair), NOT slip angle. Slip angle correlates with steering
         // input — a slip-angle threshold makes "grip" break at a fixed wheel
@@ -3441,9 +3456,11 @@ namespace TrueforceForAll.Plugin
         // (~1.0 = at the limit, load/surface/speed baked in); slip angle
         // keeps exactly one job here: the force DIRECTION.
         private volatile float _lastFrontCombined;
+        private volatile float _lastRearCombined;  // rear pair; == front on degraded sources
         // FFB-thread state (1 kHz): defensive input EMAs + stall ramp.
         private float _mbSlipEma;      // signed slip angle (direction only)
         private float _mbGripEma;      // front combined slip (magnitude)
+        private float _mbGripRearEma;  // rear combined slip (magnitude)
         private float _mbRamp;
         private long  _mbPrevTicks;
 
@@ -3465,6 +3482,8 @@ namespace TrueforceForAll.Plugin
             _pModeBSign    = s.ModeBSign < 0 ? -1f : 1f;
             _pModeBDamperGain = s.ModeBDamper;
             _pModeBCenterGain = s.ModeBCenter;
+            _pModeBLatGain     = s.ModeBLatGain;
+            _pModeBCounterGain = s.ModeBCounterGain;
 
             bool want = s.ModeBEnabled && _activeGame == "FM8";
             if (want && _forceModeB == 0)
@@ -3474,6 +3493,7 @@ namespace TrueforceForAll.Plugin
                 _mbPrevTicks = 0;
                 _mbSlipEma = _lastFrontSlipAngle;
                 _mbGripEma = _lastFrontCombined;
+                _mbGripRearEma = _lastRearCombined;
             }
             _forceModeB = want ? 1 : 0;
 
@@ -3507,6 +3527,7 @@ namespace TrueforceForAll.Plugin
             float alpha = (float)(1.0 - Math.Exp(-dtMs / Math.Max(2f, _pModeBEmaMs)));
             _mbSlipEma += (_lastFrontSlipAngle - _mbSlipEma) * alpha;
             _mbGripEma += (_lastFrontCombined  - _mbGripEma) * alpha;
+            _mbGripRearEma += (_lastRearCombined - _mbGripRearEma) * alpha;
 
             // Direction: a SMOOTH blend through center. The first cut used a
             // hard sign() with a deadband, which kicked the full model force
@@ -3519,13 +3540,23 @@ namespace TrueforceForAll.Plugin
             // Utilization from the game's grip metric: combined slip with
             // ~1.0 = at the limit. BPEAK rescales where we treat the limit
             // (until the PiecewiseCurve calibration lands).
-            double u = _mbGripEma / Math.Max(0.2f, _pModeBPeakU);
+            double u     = _mbGripEma     / Math.Max(0.2f, _pModeBPeakU);
+            double uRear = _mbGripRearEma / Math.Max(0.2f, _pModeBPeakU);
 
             // Load, v1: longitudinal weight transfer only — braking (surge < 0)
             // loads the front axle, throttle unloads it. ~0.35 of static per g.
             double load01 = 1.0 - 0.35 * (_lastSurgeAccel / 9.81);
 
-            double f01 = _satModel.Force01(u, 1.0, load01, _lastSpeedKmh) * dir;
+            // Per-axle composition (ModeBComposer): cornering weight builds
+            // with lateral g on top of the SAT curve; rear utilization excess
+            // over the front adds counter torque in the (sign-verified) front
+            // slip direction, trail-gated so launch wheelspin stays quiet.
+            double sat = _satModel.Force01(u, 1.0, load01, _lastSpeedKmh) * dir;
+            double trail = Math.Min(Math.Max((double)_lastSpeedKmh, 0.0) / Math.Max(1.0, _satModel.SpeedFullKmh), 1.0);
+            double f01 = ModeBComposer.Compose(
+                sat, dir, u, uRear,
+                latG: Math.Abs(_lastSwayAccel) / 9.81, latGain: _pModeBLatGain,
+                counterGain: _pModeBCounterGain, trail01: trail);
             double v = f01 * _mbRamp * 32767.0;
             if (v > short.MaxValue) v = short.MaxValue;
             else if (v < short.MinValue) v = short.MinValue;
@@ -3786,6 +3817,7 @@ namespace TrueforceForAll.Plugin
                         _mbPrevTicks = 0;
                         _mbSlipEma = _lastFrontSlipAngle;
                         _mbGripEma = _lastFrontCombined;
+                        _mbGripRearEma = _lastRearCombined;
                     }
                     _forceModeB = modeBOn ? 1 : 0;
                     if (Settings != null) Settings.ModeBEnabled = modeBOn;
@@ -3830,6 +3862,14 @@ namespace TrueforceForAll.Plugin
                     _pModeBCenterGain = C(value, 0f, 0.5f);
                     if (Settings != null) Settings.ModeBCenter = _pModeBCenterGain;
                     return $"Mode B centering = {_pModeBCenterGain:0.00} (speed-scaled)";
+                case "BLAT":
+                    _pModeBLatGain = C(value, 0f, 2f);
+                    if (Settings != null) Settings.ModeBLatGain = _pModeBLatGain;
+                    return $"Mode B cornering weight = {_pModeBLatGain:0.00} (+{_pModeBLatGain:0.00}x per lateral g)";
+                case "BCS":
+                    _pModeBCounterGain = C(value, 0f, 1.5f);
+                    if (Settings != null) Settings.ModeBCounterGain = _pModeBCounterGain;
+                    return $"Mode B slide counter-force = {_pModeBCounterGain:0.00} (rear breakaway pull)";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);
                     return $"cur smoothing = {_device.FfbSmoothTimeConstantMs:0.0} ms";
