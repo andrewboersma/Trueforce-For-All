@@ -4467,16 +4467,39 @@ namespace TrueforceForAll.Plugin
             // Lets us verify strength + the force-vs-position direction. It
             // does NOT verify a given game's steering sign (that needs a
             // session); it confirms the spring's own mapping is correct.
-            // Motor-characterization sweep: 15 s log sine 8→300 Hz at fixed
-            // amplitude. Rest your hands lightly on the rim and note where it
-            // feels strong / buzzy / dead — that maps the motor's real usable
-            // band for effect placement (docs/steering-feel-physics.md).
-            if (code.Equals("SWEEP", StringComparison.OrdinalIgnoreCase))
+            // Motor-characterization sweeps. Plain SWEEP: 15 s log sine
+            // 8→300 Hz. SWEEP1..SWEEP6: one octave band each (~5 s) so the
+            // user can judge bands independently instead of tracking seconds
+            // inside one long run — "band 3 strong, band 5 dead" is the map
+            // we need for effect placement (docs/steering-feel-physics.md).
+            if (code.StartsWith("SWEEP", StringComparison.OrdinalIgnoreCase)
+                && (code.Length == 5 || (code.Length == 6 && code[5] >= '1' && code[5] <= '6')))
             {
-                _plugin.TestEffect(_plugin.MotorSweep);
+                var sweep = _plugin.MotorSweep;
+                string what;
+                if (code.Length == 6)
+                {
+                    // Octave bands: 1:8-16, 2:16-32, 3:32-63, 4:63-125,
+                    // 5:125-250, 6:250-400 (the top band overshoots 300 on
+                    // purpose to find the true ceiling).
+                    float[] edges = { 8f, 16f, 32f, 63f, 125f, 250f, 400f };
+                    int band = code[5] - '1';
+                    sweep.StartHz    = edges[band];
+                    sweep.EndHz      = edges[band + 1];
+                    sweep.DurationMs = 5000;
+                    what = $"Band {band + 1}/6: {edges[band]:0}-{edges[band + 1]:0} Hz for 5 s.";
+                }
+                else
+                {
+                    sweep.StartHz    = 8f;
+                    sweep.EndHz      = 300f;
+                    sweep.DurationMs = 15000;
+                    what = "Full sweep (15 s): 8-300 Hz, even time per octave. For band-by-band judging use SWEEP1..SWEEP6.";
+                }
+                _plugin.TestEffect(sweep);
                 AccessCodeBox.Text = string.Empty;
                 if (AccessCodeStatus != null)
-                    AccessCodeStatus.Text = "Motor sweep (15 s): 8 Hz rising to 300 Hz, even time per octave (~50 Hz at the midpoint). Hands lightly on the rim; note the seconds where it feels strong, buzzy, or dead.";
+                    AccessCodeStatus.Text = what + " Hands lightly on the rim; rate it strong / buzzy / weak / dead.";
                 return;
             }
             if (code.Equals("SPRING", StringComparison.OrdinalIgnoreCase))
