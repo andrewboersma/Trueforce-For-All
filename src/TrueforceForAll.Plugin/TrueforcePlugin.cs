@@ -4091,6 +4091,7 @@ namespace TrueforceForAll.Plugin
                         {
                             Logger = msg => SimHub.Logging.Current.Info($"[Trueforce] {msg}"),
                         };
+                        fz.GapBridge.Enabled = Settings.Forza.ForwardGapBridge;
                         fz.Start();
                         newSource = fz;
                     }

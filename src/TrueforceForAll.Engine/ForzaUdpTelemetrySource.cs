@@ -196,6 +196,12 @@ namespace TrueforceForAll.Core
         public long PacketsForwarded => _packetsForwarded;
         private long _packetsForwarded;
 
+        /// <summary>Masks short raceOn=0 gaps (replay loops, rewinds) on the
+        /// FORWARDED copy so SimHub never sees the disconnect. Our own parse
+        /// always reads the original packet. Configure via Enabled /
+        /// MaxGapSeconds; safe to leave at defaults.</summary>
+        public ForzaGapBridge GapBridge { get; } = new ForzaGapBridge();
+
         public ForzaUdpTelemetrySource(int port, IPAddress bindAddress = null, IPEndPoint forwardTo = null)
         {
             if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
@@ -277,6 +283,7 @@ namespace TrueforceForAll.Core
         {
             var remoteEp = new IPEndPoint(IPAddress.Any, 0);
             byte[] scratch = new byte[1024];   // FH packets are 324; 1024 is generous.
+            byte[] fwdBuf  = new byte[1024];   // forward copy: the gap bridge may patch it
 
             while (!_stopping)
             {
@@ -303,12 +310,19 @@ namespace TrueforceForAll.Core
 
                 // Forward FIRST so a parse error in our pipeline can't strand
                 // SimHub without telemetry. Forward is fire-and-forget UDP
-                // we don't care if the target listener exists.
+                // we don't care if the target listener exists. The forwarded
+                // bytes go through the gap bridge on a COPY: short raceOn=0
+                // gaps get masked for SimHub while our own parse (below)
+                // always sees the game's real session state.
                 if (_forwardSocket != null && _forwardTo != null)
                 {
                     try
                     {
-                        _forwardSocket.SendTo(scratch, 0, len, SocketFlags.None, _forwardTo);
+                        Buffer.BlockCopy(scratch, 0, fwdBuf, 0, len);
+                        GapBridge.Process(fwdBuf, len,
+                            System.Diagnostics.Stopwatch.GetTimestamp(),
+                            System.Diagnostics.Stopwatch.Frequency);
+                        _forwardSocket.SendTo(fwdBuf, 0, len, SocketFlags.None, _forwardTo);
                         Interlocked.Increment(ref _packetsForwarded);
                     }
                     catch (Exception)
