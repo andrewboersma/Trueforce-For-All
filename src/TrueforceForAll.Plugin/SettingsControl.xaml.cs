@@ -4309,7 +4309,7 @@ namespace TrueforceForAll.Plugin
                         || pn == "MODEB" || pn == "BSIGN" || pn == "BSAT"
                         || pn == "BPEAK" || pn == "BFLOOR" || pn == "BFULL" || pn == "BSPD"
                         || pn == "BRISE" || pn == "BEMA" || pn == "BDAMP" || pn == "BCENTER"
-                        || pn == "BLAT" || pn == "BCS")
+                        || pn == "BLAT" || pn == "BCS" || pn == "BDIRK")
                     {
                         string st = _plugin.SetForzaFfbParam(pn, val);
                         AccessCodeBox.Text = string.Empty;

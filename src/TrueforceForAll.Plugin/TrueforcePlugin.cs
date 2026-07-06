@@ -3543,6 +3543,7 @@ namespace TrueforceForAll.Plugin
         private float _pModeBSign    = 1f;     // BSIGN: flips SAT direction if Forza's slip sign is inverted vs the wheel
         private float _pModeBPeakU   = 1.0f;   // BPEAK: combined-slip value treated as the grip limit (u = combined / peak)
         private float _pModeBEmaMs   = 25f;    // BEMA: input smoothing time constant (raise to calm a noisy slip signal)
+        private float _pModeBDirSoft = 0.12f;  // BDIRK: dir-blend center softness (0 = linear; kills center buzz/ring)
         // Mode B wheel weight: its OWN damper/centering gains, used by the
         // shared damper/center stages only while Mode B is active, so tuning
         // FM8 weight can never disturb the Mode A (FH) values in _pDamperGain
@@ -3723,14 +3724,14 @@ namespace TrueforceForAll.Plugin
             _mbGripEma += (_lastFrontCombined - _mbGripEma) * gripAlpha;
             _mbGripRearEma += (_lastRearCombined - _mbGripRearEma) * alpha;
 
-            // Direction: an S-CURVE blend through center. v1 was a hard
-            // sign() (oscillation seed, second wheel test); v2 a linear ramp
-            // over ±0.03 rad — better, but linear slope at dead center is a
-            // stiff spring sitting on slip NOISE: the motor buzzed at center
-            // and a hands-off wheel rang against it (sixth wheel test). The
-            // smoothstep's zero slope at center gives noise nothing to push
-            // against; saturation stays at ±0.03 rad.
-            double dir = ModeBComposer.CenterSoftDir(_mbSlipEma * _pModeBSign / 0.03);
+            // Direction blend through center, v4. v1 hard sign() = spazz;
+            // v2 linear ramp = noise spring at center (buzz + hands-off
+            // ring, sixth test); v3 smoothstep = flat center but a 1.5×
+            // mid-band wall that made ±3° rocking jumpy (seventh test).
+            // v4 rational curve: zero slope at exact center only, near-
+            // linear body. BDIRK tunes the softness live (0 = pure linear).
+            double dir = ModeBComposer.CenterSoftDir(
+                _mbSlipEma * _pModeBSign / 0.03, _pModeBDirSoft);
 
             // Utilization from the game's grip metric: combined slip with
             // ~1.0 = at the limit. BPEAK rescales where we treat the limit
@@ -3935,13 +3936,10 @@ namespace TrueforceForAll.Plugin
                     float absSteer = _lastSteerNorm; if (absSteer < 0f) absSteer = -absSteer;
                     float u = absSteer / _pDamperCenterWidth; if (u > 1f) u = 1f;
                     float taper = 1f - (u * u * (3f - 2f * u));
-                    // Mode B doubles the center boost: the synthesized force
-                    // has more small-signal gain at center than the Mode A
-                    // mirror path (sixth wheel test: hands-off ring on a
-                    // straight), so it needs proportionally more dissipation
-                    // exactly there. DAMPCEN still tunes both paths.
-                    float boost = modeB ? _pDamperCenterBoost * 2f : _pDamperCenterBoost;
-                    gate = 1f + boost * taper;
+                    // (Seventh wheel test: a Mode-B 2× multiplier here made
+                    // small reversals notchy — reverted. The dir flat spot
+                    // owns center stability; DAMPCEN stays user territory.)
+                    gate = 1f + _pDamperCenterBoost * taper;
                 }
 
                 double damp = damperGain * gate * vel * 32767.0;
@@ -4111,6 +4109,9 @@ namespace TrueforceForAll.Plugin
                     _pModeBCounterGain = C(value, 0f, 1.5f);
                     if (Settings != null) Settings.ModeBCounterGain = _pModeBCounterGain;
                     return $"Mode B slide counter-force = {_pModeBCounterGain:0.00} (rear breakaway pull)";
+                case "BDIRK":
+                    _pModeBDirSoft = C(value, 0f, 0.5f);
+                    return $"Mode B center softness = {_pModeBDirSoft:0.00} (0 = linear/legacy; higher = wider flat spot at center; fixes buzz vs jumpy trade)";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);
                     return $"cur smoothing = {_device.FfbSmoothTimeConstantMs:0.0} ms";

@@ -44,15 +44,21 @@ namespace TrueforceForAll.Core
         /// maximal exactly where the slip signal is pure noise, so noise
         /// buzzed the motor and the hands-off loop (force moves wheel →
         /// wheel makes slip → opposing force) had a spring to ring against.
-        /// Smoothstep has ZERO slope at center: noise lands on a flat spot,
-        /// the oscillator loses its restoring force, and the blend still
-        /// reaches ±1 at the same saturation point. |raw| ≥ 1 is untouched,
-        /// so everything beyond the blend band feels identical.</summary>
-        public static double CenterSoftDir(double raw)
+        ///
+        /// Shape: rational softening f(a) = (1+k)·a²/(a+k), sign-symmetric,
+        /// f(1) = 1. Slope is exactly zero at center (noise lands on a flat
+        /// spot) and stays near 1 through the body of the band — unlike a
+        /// smoothstep, whose 1.5× mid-band wall made small deliberate
+        /// crossings (±3° rocking, seventh wheel test) feel jumpy.
+        /// <paramref name="softness"/> = k: 0 is EXACTLY the legacy linear
+        /// ramp; ~0.1 gives a subtle flat spot; larger = wider dead feel.</summary>
+        public static double CenterSoftDir(double raw, double softness = 0.12)
         {
             double r = Math.Min(Math.Max(raw, -1.0), 1.0);
             double a = Math.Abs(r);
-            return Math.Sign(r) * a * a * (3.0 - 2.0 * a);
+            double k = Math.Min(Math.Max(softness, 0.0), 0.5);
+            if (a <= 0.0) return 0.0;
+            return Math.Sign(r) * (1.0 + k) * a * a / (a + k);
         }
 
         /// <summary>Utilization noise floor: readings below

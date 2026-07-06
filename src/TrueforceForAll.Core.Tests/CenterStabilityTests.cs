@@ -12,13 +12,37 @@ namespace TrueforceForAll.Core.Tests
     public class CenterStabilityTests
     {
         [Fact]
-        public void CenterSoftDir_ZeroSlopeAtCenter()
+        public void CenterSoftDir_AttenuatesNoiseNearCenter()
         {
-            // The linear ramp gave slope 1 here (0.05 → 0.05). The S-curve
-            // must be nearly flat: slip noise lands on a dead spot.
-            double nearCenter = ModeBComposer.CenterSoftDir(0.05);
-            Assert.True(Math.Abs(nearCenter) < 0.01,
-                $"expected near-zero at raw=0.05, got {nearCenter}");
+            // The linear ramp gave 0.05 → 0.05. The rational curve must cut
+            // small-signal output several-fold: noise lands on the flat spot.
+            double nearCenter = ModeBComposer.CenterSoftDir(0.05, 0.12);
+            Assert.True(Math.Abs(nearCenter) < 0.02,
+                $"expected strong attenuation at raw=0.05, got {nearCenter}");
+        }
+
+        [Fact]
+        public void CenterSoftDir_NoSteepWallInTheBody()
+        {
+            // The smoothstep's 1.5× mid-band slope made ±3° rocking jumpy
+            // (seventh wheel test). The rational curve's slope must stay
+            // near-linear across the body of the band.
+            for (double r = 0.2; r < 1.0; r += 0.1)
+            {
+                double slope = (ModeBComposer.CenterSoftDir(r + 0.05, 0.12)
+                              - ModeBComposer.CenterSoftDir(r - 0.05, 0.12)) / 0.1;
+                Assert.InRange(slope, 0.5, 1.25);
+            }
+        }
+
+        [Fact]
+        public void CenterSoftDir_ZeroSoftnessIsExactlyLinear()
+        {
+            for (double r = -1.0; r <= 1.0001; r += 0.1)
+            {
+                double clamped = Math.Min(Math.Max(r, -1.0), 1.0);
+                Assert.Equal(clamped, ModeBComposer.CenterSoftDir(r, 0.0), 9);
+            }
         }
 
         [Fact]
