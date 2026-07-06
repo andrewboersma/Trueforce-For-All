@@ -70,6 +70,30 @@ namespace TrueforceForAll.Core.Tests
         }
 
         [Fact]
+        public void LowSpeedGate_SilentAtCrawl_UntouchedAtSpeed()
+        {
+            // Twelfth wheel test: stuck off-road at 0-14 km/h, slip signals
+            // undefined/thrashing, force buzzed the rim. Below walking pace
+            // the gate must be exactly zero; from 20 km/h up exactly one so
+            // every validated behavior is untouched.
+            Assert.Equal(0.0, ModeBComposer.LowSpeedGate(0.0), 12);
+            Assert.Equal(0.0, ModeBComposer.LowSpeedGate(6.0), 12);
+            Assert.Equal(1.0, ModeBComposer.LowSpeedGate(20.0), 12);
+            Assert.Equal(1.0, ModeBComposer.LowSpeedGate(180.0), 12);
+            // The stuck-in-the-dirt band is strongly suppressed.
+            Assert.True(ModeBComposer.LowSpeedGate(10.0) < 0.25,
+                $"10 km/h should be mostly gated, got {ModeBComposer.LowSpeedGate(10.0)}");
+            // Monotone and smooth through the band.
+            double prev = -1e-9;
+            for (double s = 0.0; s <= 25.0; s += 0.5)
+            {
+                double g = ModeBComposer.LowSpeedGate(s);
+                Assert.True(g >= prev, $"non-monotone at {s} km/h");
+                prev = g;
+            }
+        }
+
+        [Fact]
         public void UtilizationFloor_ZeroesNoiseAndKeepsTheLimit()
         {
             Assert.Equal(0.0, ModeBComposer.UtilizationFloor(0.0), 12);

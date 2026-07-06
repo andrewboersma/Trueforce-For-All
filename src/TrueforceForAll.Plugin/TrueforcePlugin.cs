@@ -3932,6 +3932,12 @@ namespace TrueforceForAll.Plugin
                 f01 += _mbKickEma * _pRoadKickGain * 0.5 * trail;
             }
             if (_mbCompressorOn) f01 = _mbCompressor.Apply(f01);   // test layer 6
+            // Low-speed validity gate (twelfth wheel test: stuck off-road at
+            // crawl speed, slip signals garbage, force buzzing the rim).
+            // Kills ALL slip-derived synthesis below walking pace; identical
+            // from 20 km/h up. Centering/damper live outside f01 and keep
+            // their own behavior.
+            f01 *= ModeBComposer.LowSpeedGate(_lastSpeedKmh);
             // Crash duck (eleventh wheel test: wall hit buzzed the wheel).
             // Impacts slam every synthesis input to saturation at once and
             // the composed force whipsaws; go soft instantly, breathe back

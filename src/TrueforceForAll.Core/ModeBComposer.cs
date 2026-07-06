@@ -61,6 +61,30 @@ namespace TrueforceForAll.Core
             return Math.Sign(r) * (1.0 + k) * a * a / (a + k);
         }
 
+        /// <summary>Low-speed validity gate (twelfth wheel test: stuck
+        /// off-road at 0-14 km/h, force flipping sign 8-24x/s at up to a
+        /// third of full scale). Slip angle is mathematically undefined as
+        /// speed approaches zero and wheelspin-at-crawl pegs the grip metric
+        /// while its sign thrashes — ALL slip-derived synthesis is garbage
+        /// down there. The SAT model's linear trail ramp still passes ~17%
+        /// of full force at 10 km/h, which is plenty to buzz the rim.
+        ///
+        /// Smoothstep: exactly 0 at/below <paramref name="deadBelowKmh"/>
+        /// (slip undefined → force silent), exactly 1 at/above
+        /// <paramref name="fullAtKmh"/> (everything validated on the wheel
+        /// is untouched), C1-continuous between.</summary>
+        public static double LowSpeedGate(double speedKmh,
+                                          double deadBelowKmh = 6.0,
+                                          double fullAtKmh = 20.0)
+        {
+            double lo = Math.Max(0.0, deadBelowKmh);
+            double hi = Math.Max(lo + 0.1, fullAtKmh);
+            double t = (speedKmh - lo) / (hi - lo);
+            if (t <= 0.0) return 0.0;
+            if (t >= 1.0) return 1.0;
+            return t * t * (3.0 - 2.0 * t);
+        }
+
         /// <summary>Utilization noise floor: readings below
         /// <paramref name="floor"/> are the grip signal's noise fuzz (parked,
         /// dead straight) and must produce exactly zero force instead of
