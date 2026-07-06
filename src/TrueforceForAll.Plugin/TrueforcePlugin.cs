@@ -2605,6 +2605,36 @@ namespace TrueforceForAll.Plugin
             // Issue #13: hand the wheel back to the game while paused.
             UpdateStopStreamOnPauseGate();
 
+            // Mode B contention watchdog. Mode B's contract is that the game
+            // sends NOTHING to the wheel (in-game FFB off) — two writers on
+            // the TrueForce path interleave into jumping/buzzing that reads
+            // as bad tuning (tenth wheel test: GT4 "feels like shit", trace
+            // showed the game streaming full-scale forces the whole time).
+            // The FFB tap sees every game write, so sustained fresh captures
+            // while Mode B streams = the game is fighting us. Name it loudly.
+            if (_forceModeB != 0 && _ffbTap != null)
+            {
+                bool gameWriting = _ffbTap.TryGetFreshFfbTarget(250).HasValue;
+                long nowC = Stopwatch.GetTimestamp();
+                if (!gameWriting) _contentionSinceTicks = 0;
+                else if (_contentionSinceTicks == 0) _contentionSinceTicks = nowC;
+                else if (!_contentionWarned
+                         && (nowC - _contentionSinceTicks) / (double)Stopwatch.Frequency > 3.0)
+                {
+                    _contentionWarned = true;
+                    ModeBContentionDetected = true;
+                    SimHub.Logging.Current.Warn(
+                        "[Trueforce] Mode B CONTENTION: the game is streaming its own wheel "
+                        + "forces while synthesized FFB is active — the two interleave and the "
+                        + "wheel feels jumpy/buzzy. Fix: in the game's wheel settings set force "
+                        + "feedback / vibration scale to 0 so this plugin is the only writer.");
+                }
+            }
+            else
+            {
+                _contentionSinceTicks = 0;
+            }
+
             // Track game changes and auto-apply that game's default preset
             // (if one is bound in GameDefaults). Done before per-car override
             // so the loaded preset's CarOverrides dict is in place by the
@@ -3635,6 +3665,11 @@ namespace TrueforceForAll.Plugin
             if (want && _forceModeB == 0)
             {
                 // Clean engage: ramp from zero, EMAs seeded from current state.
+                // Contention watchdog re-arms so a fixed in-game FFB setting
+                // gets a fresh verdict.
+                _contentionWarned = false;
+                _contentionSinceTicks = 0;
+                ModeBContentionDetected = false;
                 _mbRamp = 0f;
                 _mbPrevTicks = 0;
                 _mbSlipEma = _lastFrontSlipAngle;
@@ -3684,6 +3719,14 @@ namespace TrueforceForAll.Plugin
         private long   _calPrevTicks;             // telemetry thread only
         private string _gripCalKey;               // settings key of the loaded state
         private bool   _calConvergedLogged;       // one log line per car per load
+
+        // Mode B contention watchdog state (see DataUpdate). Warned resets on
+        // Mode B re-engage so a fixed in-game setting re-arms the detector.
+        private long _contentionSinceTicks;
+        private bool _contentionWarned;
+        /// <summary>True once sustained game FFB was detected during Mode B
+        /// (diagnostic surface for the settings UI).</summary>
+        public bool ModeBContentionDetected { get; private set; }
 
         /// <summary>Snapshot the loaded learner into the settings dict.
         /// Cheap (no disk I/O) — callers decide when settings actually save.</summary>
