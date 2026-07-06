@@ -83,4 +83,29 @@ power slides.
 - **SWEEP protocol** (access code, see below): play the built-in frequency
   sweep and note where the rim feels strong / buzzy / dead. That maps the
   rig's real usable band so effect frequencies can sit where the hardware
-  actually renders, instead of where the math says.
+  actually renders, instead of where the math says. SWEEP1..SWEEP6 play one
+  octave each (~5 s) for band-by-band judging; plain SWEEP is the full run.
+
+## Measured: Andrew's G923, 2026-07-06 (SWEEP1-6 at 0.6 amp / 0.5 master)
+
+| Band | Range | Verdict |
+|------|-------|---------|
+| 1 | 8–16 Hz | aggressive, jerky — rim rocking, reads as FFB shoves |
+| 2 | 16–32 Hz | violent but consistent — "off-road at high speed" |
+| 3 | 32–63 Hz | very violent, starting to buzz — "fast kerb" |
+| 4 | 63–125 Hz | PEAK — "thought the wheel was gonna explode" |
+| 5 | 125–250 Hz | good high end, texture without aggression |
+| 6 | 250–400 Hz | whiny, barely noticeable — above the motor's ceiling |
+
+An electronic whine rides the low bands at this amplitude (motor-driver PWM
+leaking through, not a fault). Placement rules that follow:
+- The prior assumption above ("low-passes hard above ~150 Hz") was close:
+  usable texture extends to ~250 Hz, dead past that. Keep all effect
+  content under 250 Hz; nothing goes above.
+- 63–125 Hz is the danger band: full-scale content there is genuinely
+  violent. Big cues (collision, kerb strikes, lockup pulses) can afford to
+  sit here at LOW amplitude; sustained textures should not.
+- Kerb thump at 30 Hz lives in a strong band — its weak first test was
+  amplitude/duration, not placement (already mitigated: default gain 1.6).
+- Front-scrub 150–250 Hz (band 5) is exactly right for always-on texture:
+  present but never overwhelming.

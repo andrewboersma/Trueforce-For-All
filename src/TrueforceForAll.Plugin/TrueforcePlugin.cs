@@ -1676,9 +1676,39 @@ namespace TrueforceForAll.Plugin
             // thread) still comes up so the watchdog only has to re-attach
             // the device, not reconstruct the whole pipeline.
             if (!TryBringUpDevice())
+            {
                 SimHub.Logging.Current.Warn(
                     "[Trueforce] Wheel not ready at startup; the plugin will "
                     + "keep retrying automatically (replug the wheel / close G HUB).");
+            }
+            else
+            {
+                // G923 audio-path wedge workaround (2026-07-06). A cold
+                // bring-up on a wheel left in a stale streaming state (any
+                // SimHub restart while a game holds the wheel) makes the
+                // wheel honor cur but silently DISCARD the audio window —
+                // force feels fine, every audio effect is dead, and nothing
+                // in software can tell. Empirically one close→reopen→re-init
+                // cycle heals it (the FAULT access code proved it on
+                // hardware; G HUB is NOT needed). So after a successful cold
+                // bring-up, force one fault so the recovery watchdog runs
+                // that exact proven cycle ~3 s in. Costs one reconnect blip
+                // at startup, before anyone is driving.
+                var d = _device;
+                System.Threading.Tasks.Task.Run(async () =>
+                {
+                    try
+                    {
+                        await System.Threading.Tasks.Task.Delay(3000);
+                        if (_shuttingDown || !ReferenceEquals(_device, d)) return;
+                        SimHub.Logging.Current.Info(
+                            "[Trueforce] Startup re-attach: cycling the device once to clear "
+                            + "the G923 stale-state audio wedge (expected, not an error).");
+                        d.DebugForceStreamFault();
+                    }
+                    catch { }
+                });
+            }
 
             InitPipeline();
         }
