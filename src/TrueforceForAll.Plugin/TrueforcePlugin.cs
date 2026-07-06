@@ -3723,19 +3723,22 @@ namespace TrueforceForAll.Plugin
             _mbGripEma += (_lastFrontCombined - _mbGripEma) * gripAlpha;
             _mbGripRearEma += (_lastRearCombined - _mbGripRearEma) * alpha;
 
-            // Direction: a SMOOTH blend through center. The first cut used a
-            // hard sign() with a deadband, which kicked the full model force
-            // on the first fraction of a degree off-center — the oscillation
-            // seed the second wheel test caught. Force now crosses zero
-            // continuously over ±0.03 rad of front slip.
-            double dir = _mbSlipEma * _pModeBSign / 0.03;
-            if (dir > 1.0) dir = 1.0; else if (dir < -1.0) dir = -1.0;
+            // Direction: an S-CURVE blend through center. v1 was a hard
+            // sign() (oscillation seed, second wheel test); v2 a linear ramp
+            // over ±0.03 rad — better, but linear slope at dead center is a
+            // stiff spring sitting on slip NOISE: the motor buzzed at center
+            // and a hands-off wheel rang against it (sixth wheel test). The
+            // smoothstep's zero slope at center gives noise nothing to push
+            // against; saturation stays at ±0.03 rad.
+            double dir = ModeBComposer.CenterSoftDir(_mbSlipEma * _pModeBSign / 0.03);
 
             // Utilization from the game's grip metric: combined slip with
             // ~1.0 = at the limit. BPEAK rescales where we treat the limit
-            // (until the PiecewiseCurve calibration lands).
-            double u     = _mbGripEma     / Math.Max(0.2f, _pModeBPeakU);
-            double uRear = _mbGripRearEma / Math.Max(0.2f, _pModeBPeakU);
+            // (until the PiecewiseCurve calibration lands). The noise floor
+            // zeroes the fuzz the grip channel emits parked / dead straight,
+            // the other half of the center-buzz fix.
+            double u     = ModeBComposer.UtilizationFloor(_mbGripEma     / Math.Max(0.2f, _pModeBPeakU));
+            double uRear = ModeBComposer.UtilizationFloor(_mbGripRearEma / Math.Max(0.2f, _pModeBPeakU));
 
             // Load, v1: longitudinal weight transfer only — braking (surge < 0)
             // loads the front axle, throttle unloads it. ~0.35 of static per g.
@@ -3932,7 +3935,13 @@ namespace TrueforceForAll.Plugin
                     float absSteer = _lastSteerNorm; if (absSteer < 0f) absSteer = -absSteer;
                     float u = absSteer / _pDamperCenterWidth; if (u > 1f) u = 1f;
                     float taper = 1f - (u * u * (3f - 2f * u));
-                    gate = 1f + _pDamperCenterBoost * taper;
+                    // Mode B doubles the center boost: the synthesized force
+                    // has more small-signal gain at center than the Mode A
+                    // mirror path (sixth wheel test: hands-off ring on a
+                    // straight), so it needs proportionally more dissipation
+                    // exactly there. DAMPCEN still tunes both paths.
+                    float boost = modeB ? _pDamperCenterBoost * 2f : _pDamperCenterBoost;
+                    gate = 1f + boost * taper;
                 }
 
                 double damp = damperGain * gate * vel * 32767.0;

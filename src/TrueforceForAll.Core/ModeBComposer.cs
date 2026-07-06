@@ -37,6 +37,35 @@ namespace TrueforceForAll.Core
         /// slide; excess beyond this adds no more counter torque.</summary>
         public const double OverCap = 1.0;
 
+        /// <summary>Center-stable direction blend (sixth wheel test: "at
+        /// wheel center sometimes the motor buzzes out... let go at center
+        /// and it starts to oscillate"). The linear dir ramp gave the model
+        /// a stiff spring constant at dead center — force/slip slope was
+        /// maximal exactly where the slip signal is pure noise, so noise
+        /// buzzed the motor and the hands-off loop (force moves wheel →
+        /// wheel makes slip → opposing force) had a spring to ring against.
+        /// Smoothstep has ZERO slope at center: noise lands on a flat spot,
+        /// the oscillator loses its restoring force, and the blend still
+        /// reaches ±1 at the same saturation point. |raw| ≥ 1 is untouched,
+        /// so everything beyond the blend band feels identical.</summary>
+        public static double CenterSoftDir(double raw)
+        {
+            double r = Math.Min(Math.Max(raw, -1.0), 1.0);
+            double a = Math.Abs(r);
+            return Math.Sign(r) * a * a * (3.0 - 2.0 * a);
+        }
+
+        /// <summary>Utilization noise floor: readings below
+        /// <paramref name="floor"/> are the grip signal's noise fuzz (parked,
+        /// dead straight) and must produce exactly zero force instead of
+        /// buzzing the motor at center. Rescaled so u = 1 still means the
+        /// limit — the curve above the floor keeps its shape.</summary>
+        public static double UtilizationFloor(double u, double floor = 0.05)
+        {
+            double f = Math.Min(Math.Max(floor, 0.0), 0.5);
+            return Math.Max(0.0, (u - f) / (1.0 - f));
+        }
+
         /// <summary>Compose the final Mode B force from the front-axle SAT
         /// term plus the per-axle feel terms.
         /// <paramref name="satSigned"/>: SatForceModel output × direction, [-1, 1].
