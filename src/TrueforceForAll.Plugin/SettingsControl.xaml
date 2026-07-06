@@ -1003,7 +1003,23 @@
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Soft-knee ceiling on the synthesized force: stacked cornering weight + counter-force compress into the top of the range instead of clipping flat. Crank Strength without the hard wall."/>
                 <CheckBox x:Name="Layer7Check" Margin="0,0,0,2" Content="7. Suspension-based steering load"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Steering weight breathes with REAL front-axle load (suspension compression vs learned ride height): braking dive loads up, crests go light, kerb strikes pulse through the wheel. Replaces the accel-based approximation."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Steering weight breathes with REAL front-axle load (suspension compression vs learned ride height): braking dive loads up, crests go light, kerb strikes pulse through the wheel. Replaces the accel-based approximation."/>
+                <CheckBox x:Name="Layer8Check" Margin="0,0,0,2" Content="8. Early torque peak"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Steering weight tops out at ~75% grip and HOLDS - like a real tire, where trail collapses before the grip peak. The 'wheel stopped getting heavier' plateau is your approach warning, and it now arrives with margin to spare."/>
+                <CheckBox x:Name="Layer9Check" Margin="0,0,0,2" Content="9. Road kick (one-wheel bumps)"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,2" Text="One front wheel hitting a bump/kerb kicks the rim the way a real rack does - a signed steering jolt, not a buzz. Both wheels together cancel (as they should). Clip a kerb with one wheel to test."/>
+                <Grid Margin="20,0,0,8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Strength:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="Layer9GainSlider" Minimum="0.1" Maximum="2.5" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.25" ValueChanged="TestLayerGain_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="Layer9GainText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="1.00"/>
+                </Grid>
+                <CheckBox x:Name="Layer10Check" Margin="0,0,0,2" Content="10. Slide-depth counter-steer growth"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Counter-steer pull grows with how DEEP the slide is instead of arriving all at once: a shallow drift asks politely, a big moment yanks toward opposite lock. Test with progressively bigger power slides."/>
             </StackPanel>
 
             <!-- Effects -->

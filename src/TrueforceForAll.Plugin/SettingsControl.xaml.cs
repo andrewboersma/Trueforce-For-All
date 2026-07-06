@@ -497,12 +497,17 @@ namespace TrueforceForAll.Plugin
                     Layer5Check.IsChecked = tl.RevLockedWheelspin;
                     Layer6Check.IsChecked = tl.ModeBCompressor;
                     Layer7Check.IsChecked = tl.SuspensionLoad;
+                    Layer8Check.IsChecked  = tl.EarlyTorquePeak;
+                    Layer9Check.IsChecked  = tl.RoadKick;
+                    Layer10Check.IsChecked = tl.SlideCounterGrowth;
                     Layer1GainSlider.Value = tl.AxleSlipGain;
                     Layer1GainText.Text    = tl.AxleSlipGain.ToString("F2");
                     Layer2GainSlider.Value = tl.KerbThumpGain;
                     Layer2GainText.Text    = tl.KerbThumpGain.ToString("F2");
                     Layer3GainSlider.Value = tl.LockupJudderGain;
                     Layer3GainText.Text    = tl.LockupJudderGain.ToString("F2");
+                    Layer9GainSlider.Value = tl.RoadKickGain;
+                    Layer9GainText.Text    = tl.RoadKickGain.ToString("F2");
                 }
 
                 // Collision (per-car overridable like the other effects)
@@ -4058,6 +4063,9 @@ namespace TrueforceForAll.Plugin
             tl.RevLockedWheelspin = Layer5Check.IsChecked == true;
             tl.ModeBCompressor    = Layer6Check.IsChecked == true;
             tl.SuspensionLoad     = Layer7Check.IsChecked == true;
+            tl.EarlyTorquePeak    = Layer8Check.IsChecked == true;
+            tl.RoadKick           = Layer9Check.IsChecked == true;
+            tl.SlideCounterGrowth = Layer10Check.IsChecked == true;
             _plugin.ApplyTestLayers(save: true);
         }
 
@@ -4068,9 +4076,11 @@ namespace TrueforceForAll.Plugin
             tl.AxleSlipGain     = (float)Layer1GainSlider.Value;
             tl.KerbThumpGain    = (float)Layer2GainSlider.Value;
             tl.LockupJudderGain = (float)Layer3GainSlider.Value;
+            tl.RoadKickGain     = (float)Layer9GainSlider.Value;
             Layer1GainText.Text = tl.AxleSlipGain.ToString("F2");
             Layer2GainText.Text = tl.KerbThumpGain.ToString("F2");
             Layer3GainText.Text = tl.LockupJudderGain.ToString("F2");
+            Layer9GainText.Text = tl.RoadKickGain.ToString("F2");
             _plugin.ApplyTestLayers(save: true);
         }
 

@@ -2985,6 +2985,20 @@ namespace TrueforceForAll.Plugin
                 CtmComposer.Compose(ref frame);
                 _lastFrontCombined = (float)frame.FrontGrip01.Value;
                 _lastRearCombined  = (float)frame.RearGrip01.Value;
+
+                // Test layer 9 input: one-wheel bump kick from the FL−FR
+                // travel rate. Ticked here (telemetry thread) at frame rate;
+                // the FFB provider smooths the cached value to 1 kHz.
+                if (_mbRoadKickOn)
+                {
+                    long nowK = Stopwatch.GetTimestamp();
+                    double dtMsK = _kickPrevTicks == 0
+                        ? 16.0
+                        : (nowK - _kickPrevTicks) * 1000.0 / Stopwatch.Frequency;
+                    _kickPrevTicks = nowK;
+                    _mbKickCached = (float)_roadKick.Tick(
+                        frame.SuspTravelM.FL, frame.SuspTravelM.FR, dtMsK);
+                }
             }
             else if (frame.WheelSlip.HasValue)
             {
@@ -3612,6 +3626,21 @@ namespace TrueforceForAll.Plugin
         private readonly SoftKneeCompressor _mbCompressor =
             new SoftKneeCompressor { Gain = 1.0, Threshold01 = 0.70, Ceiling01 = 0.95 };
 
+        // Test layer 9: road kick (GAP #3). The model differences per-corner
+        // front suspension travel on the telemetry thread (DispatchFrame);
+        // the FFB provider reads the cached kick and applies its own short
+        // EMA so 60 Hz telemetry steps don't land as steps at 1 kHz.
+        private volatile bool _mbRoadKickOn;
+        private volatile float _pRoadKickGain = 1.0f;
+        private readonly RoadKickModel _roadKick = new RoadKickModel();
+        private volatile float _mbKickCached;   // telemetry thread writes
+        private float _mbKickEma;               // provider thread only
+        private long _kickPrevTicks;            // telemetry thread only
+
+        // Test layer 10: counter-force grows with slide depth (GAP #2)
+        // instead of arriving in full at the ±0.03 rad dir saturation.
+        private volatile bool _mbSlideGrowthOn;
+
         /// <summary>Push the test-layer checkboxes into the live effects.
         /// Called at Init after effects are constructed and from the settings
         /// UI on every checkbox change. Layers default OFF, so a fresh
@@ -3639,6 +3668,17 @@ namespace TrueforceForAll.Plugin
             }
             _mbCompressorOn = tl.ModeBCompressor;
             _mbSuspLoadOn   = tl.SuspensionLoad;
+            // Layer 8: plateau the SAT rise from 75% utilization (real
+            // pneumatic trail peaks before the grip peak). 1.0 = legacy
+            // shape. Lives on the model, so BPEAK/BRISE still apply below it.
+            _satModel.PlateauStartU = tl.EarlyTorquePeak ? 0.75 : 1.0;
+            // Layer 9: one-wheel bump kick. Reset on disable so a later
+            // re-enable can't difference against week-old travel state.
+            if (_mbRoadKickOn && !tl.RoadKick) { _roadKick.Reset(); _mbKickCached = 0f; }
+            _mbRoadKickOn  = tl.RoadKick;
+            _pRoadKickGain = tl.RoadKickGain;
+            // Layer 10: slide-depth counter growth.
+            _mbSlideGrowthOn = tl.SlideCounterGrowth;
 
             if (save)
             {
@@ -3725,10 +3765,28 @@ namespace TrueforceForAll.Plugin
 
             double sat = _satModel.Force01(u, 1.0, load01, _lastSpeedKmh) * dir;
             double trail = Math.Min(Math.Max((double)_lastSpeedKmh, 0.0) / Math.Max(1.0, _satModel.SpeedFullKmh), 1.0);
+            // Test layer 10: counter strength follows slide depth — full
+            // counter needs ~0.15 rad of front slip, so a shallow drift asks
+            // politely and a deep one yanks toward opposite lock (GAP #2).
+            double slideDepth = _mbSlideGrowthOn
+                ? Math.Min(Math.Abs(_mbSlipEma) / 0.15, 1.0)
+                : 1.0;
             double f01 = ModeBComposer.Compose(
                 sat, dir, _mbOverEma,
                 latG: Math.Abs(_lastSwayAccel) / 9.81, latGain: _pModeBLatGain,
-                counterGain: _pModeBCounterGain, trail01: trail);
+                counterGain: _pModeBCounterGain, trail01: trail,
+                slideDepth01: slideDepth);
+            // Test layer 9: one-wheel bump kick, a signed transient in the
+            // FORCE channel (the whole rim moves — this is a steering event,
+            // not texture). Short EMA melts the 60 Hz telemetry staircase;
+            // trail-gated so a parked car on a kerb edge stays quiet. Added
+            // BEFORE the compressor so layer 6 owns the ceiling.
+            if (_mbRoadKickOn)
+            {
+                float kickAlpha = (float)(1.0 - Math.Exp(-dtMs / 8.0));
+                _mbKickEma += (_mbKickCached - _mbKickEma) * kickAlpha;
+                f01 += _mbKickEma * _pRoadKickGain * 0.5 * trail;
+            }
             if (_mbCompressorOn) f01 = _mbCompressor.Apply(f01);   // test layer 6
             double v = f01 * _mbRamp * 32767.0;
             if (v > short.MaxValue) v = short.MaxValue;

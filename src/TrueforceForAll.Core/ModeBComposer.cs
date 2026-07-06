@@ -50,12 +50,19 @@ namespace TrueforceForAll.Core
         /// <paramref name="latG"/>: |lateral acceleration| in g (≥ 0).
         /// <paramref name="latGain"/>: cornering-weight gain (0 = off).
         /// <paramref name="counterGain"/>: slide counter-force gain (0 = off).
-        /// <paramref name="trail01"/>: speed trail ramp, 0 parked → 1 at speed.</summary>
+        /// <paramref name="trail01"/>: speed trail ramp, 0 parked → 1 at speed.
+        /// <paramref name="slideDepth01"/>: test layer 10 (GAP #2) — scales
+        /// the counter term by slide depth so a shallow drift asks politely
+        /// and a deep one yanks toward opposite lock like real SAT, instead
+        /// of full counter arriving the moment dir saturates at ±0.03 rad.
+        /// Caller derives it as min(|front slip|/0.15, 1); pass 1.0 for the
+        /// legacy layer-off behavior.</summary>
         public static double Compose(
             double satSigned, double dir,
             double overExcess,
             double latG, double latGain,
-            double counterGain, double trail01)
+            double counterGain, double trail01,
+            double slideDepth01 = 1.0)
         {
             double latMult = 1.0 + Math.Max(0.0, latGain) * Math.Min(Math.Max(latG, 0.0), LatGCap);
 
@@ -64,7 +71,8 @@ namespace TrueforceForAll.Core
             double counter = Math.Max(0.0, counterGain)
                            * shaped
                            * dir
-                           * Math.Min(Math.Max(trail01, 0.0), 1.0);
+                           * Math.Min(Math.Max(trail01, 0.0), 1.0)
+                           * Math.Min(Math.Max(slideDepth01, 0.0), 1.0);
 
             double f = satSigned * latMult + counter;
             return Math.Min(1.0, Math.Max(-1.0, f));
