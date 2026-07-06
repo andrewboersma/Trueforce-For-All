@@ -591,14 +591,14 @@ namespace TrueforceForAll.Plugin
     /// <summary>One bool per test layer, in intended test order. See the
     /// "Test layers" section in the settings UI. Defaults reflect on-wheel
     /// validation (2026-07-06 session): every layer rated a keeper ships ON
-    /// so a fresh install gets the full validated stack; 2 (kerb thump) and
-    /// 4 (predictive slip) stay OFF pending a clearer verdict.</summary>
+    /// so a fresh install gets the full validated stack; 2 (kerb thump)
+    /// and 11 (grip auto-cal) stay OFF pending a clearer verdict.</summary>
     public sealed class TestLayerSettings
     {
         public bool AxleSlipVoices     { get; set; } = true;   // 1: per-axle scrub + rear pulse + judder
         public bool KerbThump          { get; set; }           // 2: percussive hit on kerb entry
         public bool LockupJudder       { get; set; } = true;   // 3: flat-spot pulse train under lockup
-        public bool PredictiveSlip     { get; set; }           // 4: scrub onset leads fast-rising slip
+        public bool PredictiveSlip     { get; set; } = true;   // 4: scrub onset leads fast-rising slip
         public bool RevLockedWheelspin { get; set; } = true;   // 5: rear pulse tracks wheel rev rate
         public bool ModeBCompressor    { get; set; } = true;   // 6: soft-knee ceiling on Mode B force
         public bool SuspensionLoad     { get; set; } = true;   // 7: Mode B load from suspension compression

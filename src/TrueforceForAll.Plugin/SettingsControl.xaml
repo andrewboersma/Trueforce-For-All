@@ -969,7 +969,7 @@
             <Border Style="{StaticResource SectionHeaderBorder}"><TextBlock Text="Feel layers" Style="{StaticResource SectionHeaderText}"/></Border>
             <StackPanel Margin="10,6,10,10">
                 <TextBlock Style="{StaticResource HelpText}" Margin="0,0,0,8"
-                           Text="Each box gates one piece of the synthesized feel; everything applies live, so toggle while driving to A/B it. Layers proven on the wheel ship checked; 2 and 4 are still experimental and ship unchecked."/>
+                           Text="Each box gates one piece of the synthesized feel; everything applies live, so toggle while driving to A/B it. Layers proven on the wheel ship checked; 2 and 11 are still experimental and ship unchecked."/>
                 <CheckBox x:Name="Layer1Check" Margin="0,0,0,2" Content="1. Axle slip voices"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,2" Text="The wheel tells you WHICH end is sliding: high front scrub (with stick-slip judder past the limit) vs low rear pulse, balance-gated so the axle that matters dominates."/>
