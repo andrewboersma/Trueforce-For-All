@@ -53,6 +53,12 @@ namespace TrueforceForAll.Plugin
         public float ModeBLatGain     { get; set; } = 0.6f;  // cornering weight: +gain per lateral g (BLAT)
         public float ModeBCounterGain { get; set; } = 0.5f;  // slide counter-force on rear breakaway (BCS)
 
+        // ---- Test layers: new features land here OFF by default, each
+        // behind its own checkbox, ordered for cumulative testing. Check
+        // layer 1, drive, check layer 2 on top, drive... Validated layers
+        // graduate to real defaults in the phase-7 cleanup. ----
+        public TestLayerSettings TestLayers { get; set; } = new TestLayerSettings();
+
         // Drive the wheel rim's RGB rev/shift LEDs from SimHub telemetry over
         // HID++ (separate channel from the Trueforce stream). Scoped to iRacing:
         // iRacing's native rev lights ride its Trueforce SDK hook, so MAIRA
@@ -560,6 +566,18 @@ namespace TrueforceForAll.Plugin
         /// forward path; the plugin's own pause detection always sees the
         /// game's real session state.</summary>
         public bool   ForwardGapBridge { get; set; } = true;
+    }
+
+    /// <summary>One bool per test layer, in intended test order. See the
+    /// "Test layers" section in the settings UI.</summary>
+    public sealed class TestLayerSettings
+    {
+        public bool AxleSlipVoices     { get; set; }   // 1: per-axle scrub + rear pulse + judder
+        public bool KerbThump          { get; set; }   // 2: percussive hit on kerb entry
+        public bool LockupJudder       { get; set; }   // 3: flat-spot pulse train under lockup
+        public bool PredictiveSlip     { get; set; }   // 4: scrub onset leads fast-rising slip
+        public bool RevLockedWheelspin { get; set; }   // 5: rear pulse tracks wheel rev rate
+        public bool ModeBCompressor    { get; set; }   // 6: soft-knee ceiling on Mode B force
     }
 
     public sealed class PerformanceSettings

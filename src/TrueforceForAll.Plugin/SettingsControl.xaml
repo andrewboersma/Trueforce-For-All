@@ -956,6 +956,32 @@
                 <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,0" Text="Caster-style pull toward straight, scaled up with speed (parked wheel stays free)."/>
             </StackPanel>
 
+            <!-- Test layers: cumulative feature staging. Each box gates one
+                 new feature, default OFF. Test top to bottom, stacking. -->
+            <Border Style="{StaticResource SectionHeaderBorder}"><TextBlock Text="Test layers" Style="{StaticResource SectionHeaderText}"/></Border>
+            <StackPanel Margin="10,6,10,10">
+                <TextBlock Style="{StaticResource HelpText}" Margin="0,0,0,8"
+                           Text="New features land here, each behind its own box, in test order. Check 1, drive, check 2 on top, drive... everything applies live. Unchecked = exactly the behavior you already validated."/>
+                <CheckBox x:Name="Layer1Check" Margin="0,0,0,2" Content="1. Axle slip voices"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="The wheel tells you WHICH end is sliding: high front scrub (with stick-slip judder past the limit) vs low rear pulse, balance-gated so the axle that matters dominates."/>
+                <CheckBox x:Name="Layer2Check" Margin="0,0,0,2" Content="2. Kerb entry thump"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="A single percussive hit the instant a wheel first touches a kerb, scaled by speed. On top of the existing sustained kerb texture: WHACK, then brrrr."/>
+                <CheckBox x:Name="Layer3Check" Margin="0,0,0,2" Content="3. Lockup flat-spot judder"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Brake lockup slaps once per wheel rev - pitch falls as you scrub speed. The cue to ease the pedal."/>
+                <CheckBox x:Name="Layer4Check" Margin="0,0,0,2" Content="4. Predictive slip onset"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Rushing at the limit makes the front scrub whisper ~80 ms EARLY - the warning arrives before the slide. Slow builds get no lead. Needs layer 1."/>
+                <CheckBox x:Name="Layer5Check" Margin="0,0,0,2" Content="5. Rev-locked wheelspin pulse"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="The rear pulse thumps at the actual spinning-wheel rev rate - burnouts feel like the wheels, not a generic buzz. Needs layer 1."/>
+                <CheckBox x:Name="Layer6Check" Margin="0,0,0,2" Content="6. Mode B force compressor"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Soft-knee ceiling on the synthesized force: stacked cornering weight + counter-force compress into the top of the range instead of clipping flat. Crank Strength without the hard wall."/>
+            </StackPanel>
+
             <!-- Effects -->
             <Border Style="{StaticResource SectionHeaderBorder}"><TextBlock Text="Effects" Style="{StaticResource SectionHeaderText}"/></Border>
 

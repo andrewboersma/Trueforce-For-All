@@ -486,6 +486,18 @@ namespace TrueforceForAll.Plugin
                     ModeBCounterText.Text       = mbs.ModeBCounterGain.ToString("F2");
                 }
 
+                // Test layers (cumulative feature staging)
+                var tl = _plugin.Settings?.TestLayers;
+                if (tl != null && Layer1Check != null)
+                {
+                    Layer1Check.IsChecked = tl.AxleSlipVoices;
+                    Layer2Check.IsChecked = tl.KerbThump;
+                    Layer3Check.IsChecked = tl.LockupJudder;
+                    Layer4Check.IsChecked = tl.PredictiveSlip;
+                    Layer5Check.IsChecked = tl.RevLockedWheelspin;
+                    Layer6Check.IsChecked = tl.ModeBCompressor;
+                }
+
                 // Collision (per-car overridable like the other effects)
                 var coll = _plugin.ActiveCollision;
                 if (coll != null && CollisionEnabledCheck != null)
@@ -4028,6 +4040,19 @@ namespace TrueforceForAll.Plugin
             _plugin.Settings.ModeBEnabled = ModeBEnabledCheck.IsChecked == true;
             _plugin.ApplyModeBFromSettings(save: true);
         }
+        private void TestLayerCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEvents || _plugin?.Settings?.TestLayers == null) return;
+            var tl = _plugin.Settings.TestLayers;
+            tl.AxleSlipVoices     = Layer1Check.IsChecked == true;
+            tl.KerbThump          = Layer2Check.IsChecked == true;
+            tl.LockupJudder       = Layer3Check.IsChecked == true;
+            tl.PredictiveSlip     = Layer4Check.IsChecked == true;
+            tl.RevLockedWheelspin = Layer5Check.IsChecked == true;
+            tl.ModeBCompressor    = Layer6Check.IsChecked == true;
+            _plugin.ApplyTestLayers(save: true);
+        }
+
         private void ModeBSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_suppressEvents || _plugin?.Settings == null) return;

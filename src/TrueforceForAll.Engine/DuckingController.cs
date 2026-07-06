@@ -40,6 +40,9 @@ namespace TrueforceForAll.Core
         public EnginePulseEffect  EnginePulse;
         public RoadBumpsEffect    RoadBumps;
         public TractionLossEffect TractionLoss;
+        public AxleSlipEffect     AxleSlip;      // L1 tier, beside TractionLoss
+        public LockupJudderEffect LockupJudder;  // L1 tier: a grip-state texture
+        public KerbThumpEffect    KerbThump;     // L3 tier: momentary alert
         public GearShiftEffect    GearShift;
         public AbsClickEffect     AbsClick;
         public PitLimiterEffect   PitLimiter;
@@ -81,12 +84,15 @@ namespace TrueforceForAll.Core
             double l1 = 0, l2 = 0, l3 = 0;
             if (RoadBumps    != null) l1 = Math.Max(l1, RoadBumps.ActivityLevel);
             if (TractionLoss != null) l1 = Math.Max(l1, TractionLoss.ActivityLevel);
+            if (AxleSlip     != null) l1 = Math.Max(l1, AxleSlip.ActivityLevel);
+            if (LockupJudder != null) l1 = Math.Max(l1, LockupJudder.ActivityLevel);
             if (Drs          != null) l1 = Math.Max(l1, Drs.ActivityLevel);
             if (RevLimiter   != null) l2 = Math.Max(l2, RevLimiter.ActivityLevel);
             if (PitLimiter   != null) l2 = Math.Max(l2, PitLimiter.ActivityLevel);
             if (AbsClick     != null) l3 = Math.Max(l3, AbsClick.ActivityLevel);
             if (GearShift    != null) l3 = Math.Max(l3, GearShift.ActivityLevel);
             if (Collision    != null) l3 = Math.Max(l3, Collision.ActivityLevel);
+            if (KerbThump    != null) l3 = Math.Max(l3, KerbThump.ActivityLevel);
 
             // Strongest activity strictly above each target tier.
             double above0 = Math.Max(l1, Math.Max(l2, l3));   // ducks L0 (engine/audio)
@@ -132,6 +138,13 @@ namespace TrueforceForAll.Core
             if (Audio        != null) Audio.DuckMultiplier          = a0 * fAudio;
             if (RoadBumps    != null) RoadBumps.DuckMultiplier      = a1 * fBumps;
             if (TractionLoss != null) TractionLoss.DuckMultiplier   = a1 * fTraction;
+            // Airborne opt-in rides the traction-loss flag: all three are slip
+            // textures, and a jump should silence them for the same reason.
+            if (AxleSlip     != null) AxleSlip.DuckMultiplier       = a1 * fTraction;
+            if (LockupJudder != null) LockupJudder.DuckMultiplier   = a1 * fTraction;
+            // Kerb thump is an L3 alert (base 1.0); it rides the road-bumps
+            // airborne opt-in — mid-air there is no kerb.
+            if (KerbThump    != null) KerbThump.DuckMultiplier      = fBumps;
             if (Drs          != null) Drs.SustainedDuckMultiplier   = a1 * fDrs;
             if (RevLimiter   != null) RevLimiter.DuckMultiplier     = a2 * fRev;
             if (PitLimiter   != null) PitLimiter.DuckMultiplier     = a2 * fPit;

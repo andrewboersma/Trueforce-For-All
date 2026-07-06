@@ -220,6 +220,9 @@ namespace TrueforceForAll.Plugin
         public EnginePulseEffect  EnginePulse  { get; private set; }
         public RoadBumpsEffect    RoadBumps    { get; private set; }
         public TractionLossEffect TractionLoss { get; private set; }
+        public AxleSlipEffect     AxleSlip     { get; private set; }
+        public KerbThumpEffect    KerbThump    { get; private set; }
+        public LockupJudderEffect LockupJudder { get; private set; }
         public GearShiftEffect    GearShift    { get; private set; }
         public AbsClickEffect     AbsClick     { get; private set; }
         public PitLimiterEffect   PitLimiter   { get; private set; }
@@ -1540,6 +1543,7 @@ namespace TrueforceForAll.Plugin
             if (Settings.GameEnabled  == null) Settings.GameEnabled  = new Dictionary<string, bool>();
             if (Settings.Performance  == null) Settings.Performance  = new PerformanceSettings();
             if (Settings.Forza        == null) Settings.Forza        = new ForzaSettings();
+            if (Settings.TestLayers   == null) Settings.TestLayers   = new TestLayerSettings();
             if (Settings.SeenEffects  == null) Settings.SeenEffects  = new List<string>();
             if (Settings.CarCylinderCache == null)
                 Settings.CarCylinderCache = new Dictionary<string, Dictionary<string, int>>();
@@ -2059,12 +2063,17 @@ namespace TrueforceForAll.Plugin
             Drs          = new DrsEffect();
             Collision    = new CollisionEffect();
             RevLimiter   = new RevLimiterEffect();
+            // Test-layer effects: constructed disabled; ApplyTestLayers (below,
+            // after settings are known) turns each on per its checkbox.
+            AxleSlip     = new AxleSlipEffect     { Enabled = false };
+            KerbThump    = new KerbThumpEffect    { Enabled = false };
+            LockupJudder = new LockupJudderEffect { Enabled = false };
             Airborne     = new AirborneEffect();
             // Airborne is last: it's a coordinator, not a voice, but it still
             // needs OnTelemetry (to read frame.Airborne) and Reset, both of
             // which the plugin fans out over _effects. Its no-op RenderAdd in
             // the mixer costs nothing.
-            _effects = new TelemetryEffect[] { EnginePulse, RoadBumps, TractionLoss, GearShift, AbsClick, PitLimiter, Drs, Collision, RevLimiter, Airborne };
+            _effects = new TelemetryEffect[] { EnginePulse, RoadBumps, TractionLoss, AxleSlip, KerbThump, LockupJudder, GearShift, AbsClick, PitLimiter, Drs, Collision, RevLimiter, Airborne };
             foreach (var fx in _effects) _mixer.Add(fx);
 
             // Wire the extracted ducking controller to the freshly-constructed
@@ -2073,6 +2082,9 @@ namespace TrueforceForAll.Plugin
             _ducking.EnginePulse  = EnginePulse;
             _ducking.RoadBumps    = RoadBumps;
             _ducking.TractionLoss = TractionLoss;
+            _ducking.AxleSlip     = AxleSlip;
+            _ducking.KerbThump    = KerbThump;
+            _ducking.LockupJudder = LockupJudder;
             _ducking.GearShift    = GearShift;
             _ducking.AbsClick     = AbsClick;
             _ducking.PitLimiter   = PitLimiter;
@@ -2089,6 +2101,8 @@ namespace TrueforceForAll.Plugin
             // Load the persisted Mode B tunables into the live model (arming
             // happens on game change, once _activeGame is known).
             ApplyModeBFromSettings();
+            // Turn on whichever test layers the user has checked.
+            ApplyTestLayers();
 
             _rpmLeds = new RpmLedController(msg => SimHub.Logging.Current.Info(msg));
 
@@ -3519,6 +3533,38 @@ namespace TrueforceForAll.Plugin
             }
         }
 
+        // Test layer 6: soft-knee ceiling on the Mode B force so stacked
+        // cornering-weight + counter terms compress into the top of the range
+        // instead of hard-clipping (the "all gain lives in the compressor"
+        // shape from phase 3, applied to the synthesis path first).
+        private volatile bool _mbCompressorOn;
+        private readonly SoftKneeCompressor _mbCompressor =
+            new SoftKneeCompressor { Gain = 1.0, Threshold01 = 0.70, Ceiling01 = 0.95 };
+
+        /// <summary>Push the test-layer checkboxes into the live effects.
+        /// Called at Init after effects are constructed and from the settings
+        /// UI on every checkbox change. Layers default OFF, so a fresh
+        /// install behaves exactly like the last validated build.</summary>
+        public void ApplyTestLayers(bool save = false)
+        {
+            var tl = Settings?.TestLayers;
+            if (tl == null) return;
+            if (AxleSlip != null)
+            {
+                AxleSlip.Enabled            = tl.AxleSlipVoices;
+                AxleSlip.PredictiveLeadMs   = tl.PredictiveSlip ? 80f : 0f;
+                AxleSlip.RevLockedRearPulse = tl.RevLockedWheelspin;
+            }
+            if (KerbThump != null)    KerbThump.Enabled    = tl.KerbThump;
+            if (LockupJudder != null) LockupJudder.Enabled = tl.LockupJudder;
+            _mbCompressorOn = tl.ModeBCompressor;
+
+            if (save)
+            {
+                try { this.SaveCommonSettings("GeneralSettings", Settings); } catch { }
+            }
+        }
+
         private short? ComputeModeBForce()
         {
             long now = Stopwatch.GetTimestamp();
@@ -3582,6 +3628,7 @@ namespace TrueforceForAll.Plugin
                 sat, dir, _mbOverEma,
                 latG: Math.Abs(_lastSwayAccel) / 9.81, latGain: _pModeBLatGain,
                 counterGain: _pModeBCounterGain, trail01: trail);
+            if (_mbCompressorOn) f01 = _mbCompressor.Apply(f01);   // test layer 6
             double v = f01 * _mbRamp * 32767.0;
             if (v > short.MaxValue) v = short.MaxValue;
             else if (v < short.MinValue) v = short.MinValue;
