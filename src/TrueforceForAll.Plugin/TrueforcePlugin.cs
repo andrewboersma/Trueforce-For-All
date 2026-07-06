@@ -1054,9 +1054,18 @@ namespace TrueforceForAll.Plugin
             // meant to be driving; clear the held tap force first so we never
             // replay a stale snapshot on restart (issue #13).
             var src = _telemetrySource;
+            // Mode B exemption: leaving Trueforce mode on pause exists so the
+            // GAME's native FFB can own menus (issue #13, Horizon). In Mode B
+            // there is no game FFB — releasing the wheel hands it to the
+            // firmware autocenter, which rings violently against nothing
+            // (fourth wheel test: menu spazz). Keep streaming instead: the
+            // pause-release in the FFB provider already returns zero force on
+            // raceOn=0, and while we stream the wheel ignores every other
+            // force source, so menus are free AND silent.
             bool canGate = Settings != null && Settings.StopStreamOnPause
                            && Settings.PluginEnabled && _device != null
-                           && src != null && !string.IsNullOrEmpty(_activeGame);
+                           && src != null && !string.IsNullOrEmpty(_activeGame)
+                           && _forceModeB == 0;
             if (!canGate)
             {
                 if (_stopStreamPauseActive)
