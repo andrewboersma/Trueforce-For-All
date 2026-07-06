@@ -21,7 +21,12 @@ namespace TrueforceForAll.Plugin.Effects
         public float StartHz    { get; set; } = 8f;
         public float EndHz      { get; set; } = 300f;
         public int   DurationMs { get; set; } = 15000;
-        public float Amp        { get; set; } = 0.25f;
+        // 0.6 pre-master (~0.3 at the wheel with the default 0.5 MasterGain).
+        // The original 0.25 landed at ~0.125 effective — below feel threshold
+        // on the G923, the whole sweep played and registered as "nothing".
+        // A characterization sweep must sit at driving-effect loudness or the
+        // strong/buzzy/dead judgment is really just "quiet/quiet/quiet".
+        public float Amp        { get; set; } = 0.6f;
 
         private const double SampleRateHz = 4000.0;
 
