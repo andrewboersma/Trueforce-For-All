@@ -47,6 +47,7 @@ namespace TrueforceForAll.Core
         private readonly DuckingController _ducking;   // may be null (bare rigs)
         private readonly ISampleSink _sink;
         private readonly FrameResampler _resampler;    // may be null (legacy rigs)
+        private readonly EventDeriver _events = new EventDeriver();
         private long _tick;
 
         /// <summary>The effects ticked at 500 Hz with resampled frames.
@@ -93,6 +94,11 @@ namespace TrueforceForAll.Core
                     var fx = Effects;
                     if (fx != null && _resampler.TrySample(nowTicks, out var frame))
                     {
+                        // Phase 2 CTM stage: axle rollups + edge events on the
+                        // RESAMPLED frame, so effects see them at the fixed
+                        // 500 Hz rate the deriver's hysteresis assumes.
+                        CtmComposer.Compose(ref frame);
+                        frame.Events = _events.Derive(in frame);
                         for (int i = 0; i < fx.Length; i++)
                         {
                             try { fx[i].OnTelemetry(frame); }

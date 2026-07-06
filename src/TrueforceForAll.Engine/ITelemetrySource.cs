@@ -311,9 +311,52 @@ namespace TrueforceForAll.Core
         /// (e.g. Forza, whose UDP exposes no separate redline).</summary>
         public double RedlineRpm;
 
+        // ---- CTM rollups (phase 2, stamped by CtmComposer) ----
+        /// <summary>Front-axle grip utilization in combined-slip units
+        /// (~1.0 = at the limit), LOAD-WEIGHTED across the pair: the tire
+        /// carrying the cornering load dominates the reading instead of the
+        /// unloaded inside tire diluting it. Null until CtmComposer ran on a
+        /// frame with tire quads.</summary>
+        public double? FrontGrip01;
+
+        /// <summary>Rear-axle grip utilization, same convention.</summary>
+        public double? RearGrip01;
+
+        /// <summary>RearGrip01 - FrontGrip01. Positive = the rear is closer
+        /// to (or further past) its limit than the front — the oversteer
+        /// direction. Null when the rollups are null.</summary>
+        public double? GripBalance;
+
+        /// <summary>Edge events derived by EventDeriver from frame-to-frame
+        /// transitions (breakaway, lockup, wheelspin, gear, kerb, airborne).
+        /// None on sources/paths that don't run the deriver.</summary>
+        public FrameEvents Events;
+
         // ---- Diagnostics ----
         /// <summary>Stopwatch ticks at which the source captured this frame. Set by EmitFrame.</summary>
         public long CapturedAtTicks;
+    }
+
+    /// <summary>Frame-to-frame edge events (phase 2 EventDeriver). Start/End
+    /// pairs are hysteresis-gated in the deriver so a value hovering at a
+    /// threshold can't machine-gun events.</summary>
+    [Flags]
+    public enum FrameEvents
+    {
+        None                = 0,
+        FrontBreakawayStart = 1 << 0,   // front axle crossed past its grip limit
+        FrontBreakawayEnd   = 1 << 1,
+        RearBreakawayStart  = 1 << 2,   // rear stepped out
+        RearBreakawayEnd    = 1 << 3,
+        LockupStart         = 1 << 4,   // braking slip ratio collapsed negative
+        LockupEnd           = 1 << 5,
+        WheelspinStart      = 1 << 6,   // drive-wheel slip ratio ran away positive
+        WheelspinEnd        = 1 << 7,
+        GearChanged         = 1 << 8,
+        RumbleStripStart    = 1 << 9,
+        RumbleStripEnd      = 1 << 10,
+        AirborneStart       = 1 << 11,
+        AirborneEnd         = 1 << 12,
     }
 
     /// <summary>Default base class for sources. Handles MeasuredHz tracking

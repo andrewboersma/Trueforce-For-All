@@ -2915,8 +2915,13 @@ namespace TrueforceForAll.Plugin
                 _lastSwayAccel = (float)frame.AccelerationSway.Value;
             if (frame.HasTireQuads)
             {
-                _lastFrontCombined = (float)Math.Abs(frame.TireCombinedSlip.FrontAvg);
-                _lastRearCombined  = (float)Math.Abs(frame.TireCombinedSlip.RearAvg);
+                // Phase 2: load-weighted axle rollups (CtmComposer) instead of
+                // plain pair averages — the loaded outside tire dominates the
+                // reading, so cornering breakaway registers at the tire that
+                // is actually doing the gripping.
+                CtmComposer.Compose(ref frame);
+                _lastFrontCombined = (float)frame.FrontGrip01.Value;
+                _lastRearCombined  = (float)frame.RearGrip01.Value;
             }
             else if (frame.WheelSlip.HasValue)
             {
