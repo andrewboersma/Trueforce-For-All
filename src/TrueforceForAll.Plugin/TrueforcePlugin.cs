@@ -3599,6 +3599,7 @@ namespace TrueforceForAll.Plugin
             _pModeBCenterGain = s.ModeBCenter;
             _pModeBLatGain     = s.ModeBLatGain;
             _pModeBCounterGain = s.ModeBCounterGain;
+            _pModeBDirSoft     = s.ModeBDirSoft;
 
             bool want = s.ModeBEnabled && _activeGame == "FM8";
             if (want && _forceModeB == 0)
@@ -3653,7 +3654,7 @@ namespace TrueforceForAll.Plugin
             if (AxleSlip != null)
             {
                 AxleSlip.Enabled            = tl.AxleSlipVoices;
-                AxleSlip.PredictiveLeadMs   = tl.PredictiveSlip ? 80f : 0f;
+                AxleSlip.PredictiveLeadMs   = tl.PredictiveSlip ? 150f : 0f;
                 AxleSlip.RevLockedRearPulse = tl.RevLockedWheelspin;
                 AxleSlip.Gain               = tl.AxleSlipGain;
             }
@@ -4111,6 +4112,7 @@ namespace TrueforceForAll.Plugin
                     return $"Mode B slide counter-force = {_pModeBCounterGain:0.00} (rear breakaway pull)";
                 case "BDIRK":
                     _pModeBDirSoft = C(value, 0f, 0.5f);
+                    if (Settings != null) Settings.ModeBDirSoft = _pModeBDirSoft;
                     return $"Mode B center softness = {_pModeBDirSoft:0.00} (0 = linear/legacy; higher = wider flat spot at center; fixes buzz vs jumpy trade)";
                 case "SMOOTH":
                     _device.FfbSmoothTimeConstantMs = C(value, 0f, 30f);

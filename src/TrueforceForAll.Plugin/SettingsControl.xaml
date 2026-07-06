@@ -953,15 +953,23 @@
                                 TickFrequency="0.05" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="2" x:Name="ModeBCenterText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="0.10"/>
                 </Grid>
-                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,0" Text="Caster-style pull toward straight, scaled up with speed (parked wheel stays free)."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,8" Text="Caster-style pull toward straight, scaled up with speed (parked wheel stays free)."/>
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Center feel:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="ModeBDirSoftSlider" Minimum="0" Maximum="0.5" SmallChange="0.02" LargeChange="0.05"
+                                TickFrequency="0.05" ValueChanged="ModeBSlider_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="ModeBDirSoftText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="0.12"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HelpText}" Margin="140,0,0,0" Text="Size of the calm zone at dead center. Raise if the wheel buzzes or oscillates around straight-ahead; lower toward 0 for a rawer, more connected center (0 = fully raw)."/>
             </StackPanel>
 
             <!-- Test layers: cumulative feature staging. Each box gates one
-                 new feature, default OFF. Test top to bottom, stacking. -->
-            <Border Style="{StaticResource SectionHeaderBorder}"><TextBlock Text="Test layers" Style="{StaticResource SectionHeaderText}"/></Border>
+                 feature; validated layers default ON, unproven ones OFF. -->
+            <Border Style="{StaticResource SectionHeaderBorder}"><TextBlock Text="Feel layers" Style="{StaticResource SectionHeaderText}"/></Border>
             <StackPanel Margin="10,6,10,10">
                 <TextBlock Style="{StaticResource HelpText}" Margin="0,0,0,8"
-                           Text="New features land here, each behind its own box, in test order. Check 1, drive, check 2 on top, drive... everything applies live. Unchecked = exactly the behavior you already validated."/>
+                           Text="Each box gates one piece of the synthesized feel; everything applies live, so toggle while driving to A/B it. Layers proven on the wheel ship checked; 2 and 4 are still experimental and ship unchecked."/>
                 <CheckBox x:Name="Layer1Check" Margin="0,0,0,2" Content="1. Axle slip voices"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,2" Text="The wheel tells you WHICH end is sliding: high front scrub (with stick-slip judder past the limit) vs low rear pulse, balance-gated so the axle that matters dominates."/>
@@ -994,7 +1002,7 @@
                 </Grid>
                 <CheckBox x:Name="Layer4Check" Margin="0,0,0,2" Content="4. Predictive slip onset"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Rushing at the limit makes the front scrub whisper ~80 ms EARLY - the warning arrives before the slide. Slow builds get no lead. Needs layer 1."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Rushing at the limit makes the front scrub whisper ~150 ms EARLY - the warning arrives before the slide. Slow builds get no lead. Needs layer 1."/>
                 <CheckBox x:Name="Layer5Check" Margin="0,0,0,2" Content="5. Rev-locked wheelspin pulse"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="The rear pulse thumps at the actual spinning-wheel rev rate - burnouts feel like the wheels, not a generic buzz. Needs layer 1."/>

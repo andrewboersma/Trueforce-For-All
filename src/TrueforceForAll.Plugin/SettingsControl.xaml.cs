@@ -484,6 +484,8 @@ namespace TrueforceForAll.Plugin
                     ModeBLatText.Text           = mbs.ModeBLatGain.ToString("F2");
                     ModeBCounterSlider.Value    = mbs.ModeBCounterGain;
                     ModeBCounterText.Text       = mbs.ModeBCounterGain.ToString("F2");
+                    ModeBDirSoftSlider.Value    = mbs.ModeBDirSoft;
+                    ModeBDirSoftText.Text       = mbs.ModeBDirSoft.ToString("F2");
                 }
 
                 // Test layers (cumulative feature staging)
@@ -4097,6 +4099,7 @@ namespace TrueforceForAll.Plugin
             s.ModeBCenter    = (float)ModeBCenterSlider.Value;
             s.ModeBLatGain     = (float)ModeBLatSlider.Value;
             s.ModeBCounterGain = (float)ModeBCounterSlider.Value;
+            s.ModeBDirSoft     = (float)ModeBDirSoftSlider.Value;
             ModeBStrengthText.Text = s.ModeBSatGain.ToString("F2");
             ModeBRiseText.Text     = s.ModeBRiseGamma.ToString("F2");
             ModeBPeakText.Text     = s.ModeBPeakUtil.ToString("F2");
@@ -4106,6 +4109,7 @@ namespace TrueforceForAll.Plugin
             ModeBCenterText.Text   = s.ModeBCenter.ToString("F2");
             ModeBLatText.Text      = s.ModeBLatGain.ToString("F2");
             ModeBCounterText.Text  = s.ModeBCounterGain.ToString("F2");
+            ModeBDirSoftText.Text  = s.ModeBDirSoft.ToString("F2");
             _plugin.ApplyModeBFromSettings(save: true);
         }
 

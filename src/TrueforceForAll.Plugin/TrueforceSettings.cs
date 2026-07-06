@@ -52,11 +52,13 @@ namespace TrueforceForAll.Plugin
         public float ModeBCenter    { get; set; } = 0.10f;   // wheel weight: speed-scaled centering (Mode B only)
         public float ModeBLatGain     { get; set; } = 0.6f;  // cornering weight: +gain per lateral g (BLAT)
         public float ModeBCounterGain { get; set; } = 0.5f;  // slide counter-force on rear breakaway (BCS)
+        public float ModeBDirSoft     { get; set; } = 0.12f; // center flat-spot width (BDIRK); 0 = raw linear
 
-        // ---- Test layers: new features land here OFF by default, each
-        // behind its own checkbox, ordered for cumulative testing. Check
-        // layer 1, drive, check layer 2 on top, drive... Validated layers
-        // graduate to real defaults in the phase-7 cleanup. ----
+        // ---- Test layers: new features land here behind per-layer
+        // checkboxes, ordered for cumulative testing. Check layer 1, drive,
+        // check layer 2 on top, drive... Layers validated on the wheel
+        // graduate to default-ON (see TestLayerSettings); unvalidated ones
+        // stay default-OFF until they earn it. ----
         public TestLayerSettings TestLayers { get; set; } = new TestLayerSettings();
 
         // Drive the wheel rim's RGB rev/shift LEDs from SimHub telemetry over
@@ -569,19 +571,22 @@ namespace TrueforceForAll.Plugin
     }
 
     /// <summary>One bool per test layer, in intended test order. See the
-    /// "Test layers" section in the settings UI.</summary>
+    /// "Test layers" section in the settings UI. Defaults reflect on-wheel
+    /// validation (2026-07-06 session): every layer rated a keeper ships ON
+    /// so a fresh install gets the full validated stack; 2 (kerb thump) and
+    /// 4 (predictive slip) stay OFF pending a clearer verdict.</summary>
     public sealed class TestLayerSettings
     {
-        public bool AxleSlipVoices     { get; set; }   // 1: per-axle scrub + rear pulse + judder
-        public bool KerbThump          { get; set; }   // 2: percussive hit on kerb entry
-        public bool LockupJudder       { get; set; }   // 3: flat-spot pulse train under lockup
-        public bool PredictiveSlip     { get; set; }   // 4: scrub onset leads fast-rising slip
-        public bool RevLockedWheelspin { get; set; }   // 5: rear pulse tracks wheel rev rate
-        public bool ModeBCompressor    { get; set; }   // 6: soft-knee ceiling on Mode B force
-        public bool SuspensionLoad     { get; set; }   // 7: Mode B load from suspension compression
-        public bool EarlyTorquePeak    { get; set; }   // 8: torque plateaus at 75% utilization (GAP #1)
-        public bool RoadKick           { get; set; }   // 9: one-wheel bump kick in the force channel (GAP #3)
-        public bool SlideCounterGrowth { get; set; }   // 10: counter grows with slide depth (GAP #2)
+        public bool AxleSlipVoices     { get; set; } = true;   // 1: per-axle scrub + rear pulse + judder
+        public bool KerbThump          { get; set; }           // 2: percussive hit on kerb entry
+        public bool LockupJudder       { get; set; } = true;   // 3: flat-spot pulse train under lockup
+        public bool PredictiveSlip     { get; set; }           // 4: scrub onset leads fast-rising slip
+        public bool RevLockedWheelspin { get; set; } = true;   // 5: rear pulse tracks wheel rev rate
+        public bool ModeBCompressor    { get; set; } = true;   // 6: soft-knee ceiling on Mode B force
+        public bool SuspensionLoad     { get; set; } = true;   // 7: Mode B load from suspension compression
+        public bool EarlyTorquePeak    { get; set; } = true;   // 8: torque plateaus at 75% utilization (GAP #1)
+        public bool RoadKick           { get; set; } = true;   // 9: one-wheel bump kick in the force channel (GAP #3)
+        public bool SlideCounterGrowth { get; set; } = true;   // 10: counter grows with slide depth (GAP #2)
 
         // Per-layer strength (effect Gain). Kerb thump defaults hot: the
         // first wheel test rated it "not very noticeable" at 1.0.
