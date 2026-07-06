@@ -4448,6 +4448,18 @@ namespace TrueforceForAll.Plugin
             // Lets us verify strength + the force-vs-position direction. It
             // does NOT verify a given game's steering sign (that needs a
             // session); it confirms the spring's own mapping is correct.
+            // Motor-characterization sweep: 15 s log sine 8→300 Hz at fixed
+            // amplitude. Rest your hands lightly on the rim and note where it
+            // feels strong / buzzy / dead — that maps the motor's real usable
+            // band for effect placement (docs/steering-feel-physics.md).
+            if (code.Equals("SWEEP", StringComparison.OrdinalIgnoreCase))
+            {
+                _plugin.TestEffect(_plugin.MotorSweep);
+                AccessCodeBox.Text = string.Empty;
+                if (AccessCodeStatus != null)
+                    AccessCodeStatus.Text = "Motor sweep (15 s): 8 Hz rising to 300 Hz, even time per octave (~50 Hz at the midpoint). Hands lightly on the rim; note the seconds where it feels strong, buzzy, or dead.";
+                return;
+            }
             if (code.Equals("SPRING", StringComparison.OrdinalIgnoreCase))
             {
                 _plugin.StartStationarySpringTest();

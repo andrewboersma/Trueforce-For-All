@@ -223,6 +223,7 @@ namespace TrueforceForAll.Plugin
         public AxleSlipEffect     AxleSlip     { get; private set; }
         public KerbThumpEffect    KerbThump    { get; private set; }
         public LockupJudderEffect LockupJudder { get; private set; }
+        public MotorSweepEffect   MotorSweep   { get; private set; }
         public GearShiftEffect    GearShift    { get; private set; }
         public AbsClickEffect     AbsClick     { get; private set; }
         public PitLimiterEffect   PitLimiter   { get; private set; }
@@ -2068,12 +2069,15 @@ namespace TrueforceForAll.Plugin
             AxleSlip     = new AxleSlipEffect     { Enabled = false };
             KerbThump    = new KerbThumpEffect    { Enabled = false };
             LockupJudder = new LockupJudderEffect { Enabled = false };
+            // Diagnostic-only voice: renders solely during its TestPlay
+            // window (SWEEP access code); telemetry never drives it.
+            MotorSweep   = new MotorSweepEffect();
             Airborne     = new AirborneEffect();
             // Airborne is last: it's a coordinator, not a voice, but it still
             // needs OnTelemetry (to read frame.Airborne) and Reset, both of
             // which the plugin fans out over _effects. Its no-op RenderAdd in
             // the mixer costs nothing.
-            _effects = new TelemetryEffect[] { EnginePulse, RoadBumps, TractionLoss, AxleSlip, KerbThump, LockupJudder, GearShift, AbsClick, PitLimiter, Drs, Collision, RevLimiter, Airborne };
+            _effects = new TelemetryEffect[] { EnginePulse, RoadBumps, TractionLoss, AxleSlip, KerbThump, LockupJudder, GearShift, AbsClick, PitLimiter, Drs, Collision, RevLimiter, MotorSweep, Airborne };
             foreach (var fx in _effects) _mixer.Add(fx);
 
             // Wire the extracted ducking controller to the freshly-constructed
