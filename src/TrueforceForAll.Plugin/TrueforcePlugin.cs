@@ -3580,9 +3580,18 @@ namespace TrueforceForAll.Plugin
                 AxleSlip.Enabled            = tl.AxleSlipVoices;
                 AxleSlip.PredictiveLeadMs   = tl.PredictiveSlip ? 80f : 0f;
                 AxleSlip.RevLockedRearPulse = tl.RevLockedWheelspin;
+                AxleSlip.Gain               = tl.AxleSlipGain;
             }
-            if (KerbThump != null)    KerbThump.Enabled    = tl.KerbThump;
-            if (LockupJudder != null) LockupJudder.Enabled = tl.LockupJudder;
+            if (KerbThump != null)
+            {
+                KerbThump.Enabled = tl.KerbThump;
+                KerbThump.Gain    = tl.KerbThumpGain;
+            }
+            if (LockupJudder != null)
+            {
+                LockupJudder.Enabled = tl.LockupJudder;
+                LockupJudder.Gain    = tl.LockupJudderGain;
+            }
             _mbCompressorOn = tl.ModeBCompressor;
             _mbSuspLoadOn   = tl.SuspensionLoad;
 
@@ -3615,7 +3624,18 @@ namespace TrueforceForAll.Plugin
             // signals are noisy.
             float alpha = (float)(1.0 - Math.Exp(-dtMs / Math.Max(2f, _pModeBEmaMs)));
             _mbSlipEma += (_lastFrontSlipAngle - _mbSlipEma) * alpha;
-            _mbGripEma += (_lastFrontCombined  - _mbGripEma) * alpha;
+            // Front grip EMA is ASYMMETRIC (fifth wheel test: "when I catch
+            // traction again on my front wheels it snaps very hard"). Rising
+            // utilization (breaking away) tracks fast — the go-light cue must
+            // be instant. FALLING utilization (re-gripping) is slowed 4x so
+            // the drop factor climbs back from DropFloor over ~150 ms instead
+            // of stepping: weight returns like a tire reloading, not a slam.
+            // Physically this is pneumatic trail rebuilding over the tire's
+            // relaxation length, which is not instantaneous either.
+            float gripAlpha = _lastFrontCombined >= _mbGripEma
+                ? alpha
+                : (float)(1.0 - Math.Exp(-dtMs / (4.0 * Math.Max(2f, _pModeBEmaMs))));
+            _mbGripEma += (_lastFrontCombined - _mbGripEma) * gripAlpha;
             _mbGripRearEma += (_lastRearCombined - _mbGripRearEma) * alpha;
 
             // Direction: a SMOOTH blend through center. The first cut used a

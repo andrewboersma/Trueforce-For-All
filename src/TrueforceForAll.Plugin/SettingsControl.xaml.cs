@@ -497,6 +497,12 @@ namespace TrueforceForAll.Plugin
                     Layer5Check.IsChecked = tl.RevLockedWheelspin;
                     Layer6Check.IsChecked = tl.ModeBCompressor;
                     Layer7Check.IsChecked = tl.SuspensionLoad;
+                    Layer1GainSlider.Value = tl.AxleSlipGain;
+                    Layer1GainText.Text    = tl.AxleSlipGain.ToString("F2");
+                    Layer2GainSlider.Value = tl.KerbThumpGain;
+                    Layer2GainText.Text    = tl.KerbThumpGain.ToString("F2");
+                    Layer3GainSlider.Value = tl.LockupJudderGain;
+                    Layer3GainText.Text    = tl.LockupJudderGain.ToString("F2");
                 }
 
                 // Collision (per-car overridable like the other effects)
@@ -4052,6 +4058,19 @@ namespace TrueforceForAll.Plugin
             tl.RevLockedWheelspin = Layer5Check.IsChecked == true;
             tl.ModeBCompressor    = Layer6Check.IsChecked == true;
             tl.SuspensionLoad     = Layer7Check.IsChecked == true;
+            _plugin.ApplyTestLayers(save: true);
+        }
+
+        private void TestLayerGain_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_suppressEvents || _plugin?.Settings?.TestLayers == null) return;
+            var tl = _plugin.Settings.TestLayers;
+            tl.AxleSlipGain     = (float)Layer1GainSlider.Value;
+            tl.KerbThumpGain    = (float)Layer2GainSlider.Value;
+            tl.LockupJudderGain = (float)Layer3GainSlider.Value;
+            Layer1GainText.Text = tl.AxleSlipGain.ToString("F2");
+            Layer2GainText.Text = tl.KerbThumpGain.ToString("F2");
+            Layer3GainText.Text = tl.LockupJudderGain.ToString("F2");
             _plugin.ApplyTestLayers(save: true);
         }
 

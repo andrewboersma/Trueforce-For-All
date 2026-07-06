@@ -964,13 +964,34 @@
                            Text="New features land here, each behind its own box, in test order. Check 1, drive, check 2 on top, drive... everything applies live. Unchecked = exactly the behavior you already validated."/>
                 <CheckBox x:Name="Layer1Check" Margin="0,0,0,2" Content="1. Axle slip voices"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="The wheel tells you WHICH end is sliding: high front scrub (with stick-slip judder past the limit) vs low rear pulse, balance-gated so the axle that matters dominates."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,2" Text="The wheel tells you WHICH end is sliding: high front scrub (with stick-slip judder past the limit) vs low rear pulse, balance-gated so the axle that matters dominates."/>
+                <Grid Margin="20,0,0,8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Strength:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="Layer1GainSlider" Minimum="0.1" Maximum="2.5" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.25" ValueChanged="TestLayerGain_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="Layer1GainText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="1.00"/>
+                </Grid>
                 <CheckBox x:Name="Layer2Check" Margin="0,0,0,2" Content="2. Kerb entry thump"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="A single percussive hit the instant a wheel first touches a kerb, scaled by speed. On top of the existing sustained kerb texture: WHACK, then brrrr."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,2" Text="A single percussive hit the instant a wheel first touches a kerb, scaled by speed. On top of the existing sustained kerb texture: WHACK, then brrrr."/>
+                <Grid Margin="20,0,0,8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Strength:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="Layer2GainSlider" Minimum="0.1" Maximum="2.5" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.25" ValueChanged="TestLayerGain_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="Layer2GainText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="1.60"/>
+                </Grid>
                 <CheckBox x:Name="Layer3Check" Margin="0,0,0,2" Content="3. Lockup flat-spot judder"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Brake lockup slaps once per wheel rev - pitch falls as you scrub speed. The cue to ease the pedal."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,2" Text="Brake lockup slaps once per wheel rev - pitch falls as you scrub speed. The cue to ease the pedal."/>
+                <Grid Margin="20,0,0,8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Strength:" Style="{StaticResource LabelText}"/>
+                    <Slider     Grid.Column="1" x:Name="Layer3GainSlider" Minimum="0.1" Maximum="2.5" SmallChange="0.05" LargeChange="0.1"
+                                TickFrequency="0.25" ValueChanged="TestLayerGain_ValueChanged" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" x:Name="Layer3GainText" VerticalAlignment="Center" HorizontalAlignment="Right" Text="1.00"/>
+                </Grid>
                 <CheckBox x:Name="Layer4Check" Margin="0,0,0,2" Content="4. Predictive slip onset"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Rushing at the limit makes the front scrub whisper ~80 ms EARLY - the warning arrives before the slide. Slow builds get no lead. Needs layer 1."/>

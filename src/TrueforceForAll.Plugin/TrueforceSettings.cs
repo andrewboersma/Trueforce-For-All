@@ -579,6 +579,12 @@ namespace TrueforceForAll.Plugin
         public bool RevLockedWheelspin { get; set; }   // 5: rear pulse tracks wheel rev rate
         public bool ModeBCompressor    { get; set; }   // 6: soft-knee ceiling on Mode B force
         public bool SuspensionLoad     { get; set; }   // 7: Mode B load from suspension compression
+
+        // Per-layer strength (effect Gain). Kerb thump defaults hot: the
+        // first wheel test rated it "not very noticeable" at 1.0.
+        public float AxleSlipGain     { get; set; } = 1.0f;
+        public float KerbThumpGain    { get; set; } = 1.6f;
+        public float LockupJudderGain { get; set; } = 1.0f;
     }
 
     public sealed class PerformanceSettings
