@@ -702,7 +702,14 @@ namespace TrueforceForAll.Core
 
         private static float ReadFloat(byte[] b, int off)
         {
-            return BitConverter.ToSingle(b, off);
+            // Boundary sanitizer (2026-07-05 review finding): a single
+            // corrupt UDP frame carrying NaN/Infinity would otherwise poison
+            // every downstream exponential moving average PERMANENTLY
+            // (ema += (NaN - ema) * a never recovers), silencing Mode B — the
+            // only FM8 force source — for the rest of the session. Non-finite
+            // floats read as 0, the same neutral value the settle window uses.
+            float v = BitConverter.ToSingle(b, off);
+            return float.IsNaN(v) || float.IsInfinity(v) ? 0f : v;
         }
 
         private void Log(string msg)
