@@ -3954,9 +3954,17 @@ namespace TrueforceForAll.Plugin
             //    convention as the stationary spring; a negative CENTER flips the
             //    direction if Forza's steer sign is reversed on this wheel.
             // Mode B uses its own weight gains (speed-scaled centering) so FM8
-            // tuning never disturbs the Mode A (FH) values.
+            // tuning never disturbs the Mode A (FH) values. Both Mode B
+            // stability terms are gated by the telemetry ramp (_mbRamp): in
+            // menus (raceOn=0) the synthesized force is already zero, but the
+            // stale speed/steer snapshots used to keep centering and the
+            // boosted center damper alive with no game force masking them —
+            // the naked damper chattered against HID quantization ("buzzes
+            // out like crazy at center in the menu", ninth wheel test).
+            // Ramp-gated, menus get a true zero stream: wheel free AND silent.
             float centerGain = modeB
-                ? _pModeBCenterGain * (float)Math.Min(_lastSpeedKmh / Math.Max(1.0, _satModel.SpeedFullKmh), 1.0)
+                ? _pModeBCenterGain * _mbRamp
+                    * (float)Math.Min(_lastSpeedKmh / Math.Max(1.0, _satModel.SpeedFullKmh), 1.0)
                 : _pCenterGain;
             if (centerGain != 0f)
             {
@@ -3979,7 +3987,7 @@ namespace TrueforceForAll.Plugin
             //    physical steer shares the game-steer sign (corr 0.999), so a
             //    force that OPPOSES velocity is +Kd*vel (the original `-=` was
             //    anti-damping and grew the oscillation). Clamped to half scale.
-            float damperGain = modeB ? _pModeBDamperGain : _pDamperGain;
+            float damperGain = modeB ? _pModeBDamperGain * _mbRamp : _pDamperGain;
             if (damperGain != 0f)
             {
                 // Prefer the physical wheel velocity; fall back to the telemetry
