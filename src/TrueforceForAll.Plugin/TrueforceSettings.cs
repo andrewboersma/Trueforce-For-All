@@ -110,6 +110,15 @@ namespace TrueforceForAll.Plugin
         // against the improved heuristic.
         public int CarCylinderCacheVersion { get; set; } = 1;
 
+        // Phase 5: per-car grip-limit auto-calibration state (GripPeakLearner),
+        // keyed "GameName|CarId". Written as the player drives — where each
+        // car's combined-slip metric actually tops out plus how much near-limit
+        // seat time backs that estimate — so the next session starts calibrated.
+        // Zero user action; the layer-11 checkbox gates application, not learning
+        // persistence.
+        public Dictionary<string, CarGripCal> CarGripCalibration { get; set; }
+            = new Dictionary<string, CarGripCal>();
+
         public float MasterGain { get; set; } = 1.0f;
 
         // FFB pass-through tuning. Scale lets users dial down the felt strength
@@ -418,6 +427,15 @@ namespace TrueforceForAll.Plugin
     }
 
     /// <summary>User-authored engine definition. Stored in
+    /// <summary>Persisted per-car grip-calibration snapshot (phase 5). Mirrors
+    /// GripPeakLearner's Export surface: the learned metric ceiling and the
+    /// near-limit seconds that back it (confidence).</summary>
+    public sealed class CarGripCal
+    {
+        public float Peak          { get; set; } = 1.0f;
+        public float QualifyingSec { get; set; }
+    }
+
     /// <summary>Persisted sort state for one of the Manage Presets modal tabs.
     /// Empty Key = natural (insertion) order; populated Key matches the
     /// binding path of the column to sort on.</summary>
@@ -587,6 +605,7 @@ namespace TrueforceForAll.Plugin
         public bool EarlyTorquePeak    { get; set; } = true;   // 8: torque plateaus at 75% utilization (GAP #1)
         public bool RoadKick           { get; set; } = true;   // 9: one-wheel bump kick in the force channel (GAP #3)
         public bool SlideCounterGrowth { get; set; } = true;   // 10: counter grows with slide depth (GAP #2)
+        public bool GripAutoCal        { get; set; }           // 11: per-car grip-limit auto-calibration (phase 5)
 
         // Per-layer strength (effect Gain). Kerb thump defaults hot: the
         // first wheel test rated it "not very noticeable" at 1.0.

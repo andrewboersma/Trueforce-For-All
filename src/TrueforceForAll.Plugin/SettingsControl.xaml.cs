@@ -502,6 +502,7 @@ namespace TrueforceForAll.Plugin
                     Layer8Check.IsChecked  = tl.EarlyTorquePeak;
                     Layer9Check.IsChecked  = tl.RoadKick;
                     Layer10Check.IsChecked = tl.SlideCounterGrowth;
+                    Layer11Check.IsChecked = tl.GripAutoCal;
                     Layer1GainSlider.Value = tl.AxleSlipGain;
                     Layer1GainText.Text    = tl.AxleSlipGain.ToString("F2");
                     Layer2GainSlider.Value = tl.KerbThumpGain;
@@ -4068,6 +4069,7 @@ namespace TrueforceForAll.Plugin
             tl.EarlyTorquePeak    = Layer8Check.IsChecked == true;
             tl.RoadKick           = Layer9Check.IsChecked == true;
             tl.SlideCounterGrowth = Layer10Check.IsChecked == true;
+            tl.GripAutoCal        = Layer11Check.IsChecked == true;
             _plugin.ApplyTestLayers(save: true);
         }
 

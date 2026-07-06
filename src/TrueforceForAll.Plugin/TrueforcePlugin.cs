@@ -2487,6 +2487,10 @@ namespace TrueforceForAll.Plugin
                 _streamSecondsSinceFlush = 0.0;
             }
 
+            // Grip auto-cal: fold the session's learning into the settings
+            // dict so the next session starts where this one left off.
+            try { FlushGripCal(); } catch { }
+
             // UI changes are written through to Settings on the fly, so just save.
             if (Settings != null) this.SaveCommonSettings("GeneralSettings", Settings);
 
@@ -2715,6 +2719,9 @@ namespace TrueforceForAll.Plugin
                 // override to the persisted baseline before we move on.
                 DiscardUnsavedCarDraft(_activeCarId);
                 _activeCarId = carId;
+                // Swap the grip auto-cal learner to the new car (flushes the
+                // outgoing car's learned peak into settings).
+                LoadGripCal(_activeGame, carId);
                 // Clear any per-car edge-detected / IIR state on the effects and
                 // the device's FFB filter chain so the new car's first frames
                 // don't get blended with the previous car's last sample (e.g. a
@@ -2985,6 +2992,29 @@ namespace TrueforceForAll.Plugin
                 CtmComposer.Compose(ref frame);
                 _lastFrontCombined = (float)frame.FrontGrip01.Value;
                 _lastRearCombined  = (float)frame.RearGrip01.Value;
+
+                // Layer 11 input: the grip-peak learner watches the raw
+                // front channel (it runs its own spike pre-filter). Learning
+                // happens whenever Mode B is live; _mbAutoCalOn only gates
+                // whether the cached divisor leaves 1.0.
+                if (_forceModeB != 0)
+                {
+                    long nowCal = Stopwatch.GetTimestamp();
+                    double dtMsCal = _calPrevTicks == 0
+                        ? 16.7
+                        : (nowCal - _calPrevTicks) * 1000.0 / Stopwatch.Frequency;
+                    _calPrevTicks = nowCal;
+                    _gripCal.Tick(frame.FrontGrip01.Value, _lastSpeedKmh, dtMsCal);
+                    if (_mbAutoCalOn) _mbCalPeak = (float)_gripCal.EffectivePeak;
+                    if (!_calConvergedLogged && _gripCal.Confidence >= 1.0)
+                    {
+                        _calConvergedLogged = true;
+                        SimHub.Logging.Current.Info(
+                            $"[Trueforce] Grip auto-cal converged for '{_gripCalKey}': "
+                            + $"peak={_gripCal.Peak:0.000} "
+                            + $"({(_mbAutoCalOn ? "applied" : "learned, layer 11 off")})");
+                    }
+                }
 
                 // Test layer 9 input: one-wheel bump kick from the FL−FR
                 // travel rate. Ticked here (telemetry thread) at frame rate;
@@ -3643,6 +3673,54 @@ namespace TrueforceForAll.Plugin
         // instead of arriving in full at the ±0.03 rad dir saturation.
         private volatile bool _mbSlideGrowthOn;
 
+        // Test layer 11 (phase 5): per-car grip-limit auto-calibration. The
+        // learner ALWAYS ticks while Mode B runs (so seat time accumulates
+        // regardless of the checkbox); the checkbox only gates whether the
+        // learned peak is applied as the utilization divisor. State swaps on
+        // car change and persists per "game|car" in Settings.CarGripCalibration.
+        private volatile bool _mbAutoCalOn;
+        private readonly GripPeakLearner _gripCal = new GripPeakLearner();
+        private volatile float _mbCalPeak = 1f;   // telemetry thread writes
+        private long   _calPrevTicks;             // telemetry thread only
+        private string _gripCalKey;               // settings key of the loaded state
+        private bool   _calConvergedLogged;       // one log line per car per load
+
+        /// <summary>Snapshot the loaded learner into the settings dict.
+        /// Cheap (no disk I/O) — callers decide when settings actually save.</summary>
+        private void FlushGripCal()
+        {
+            if (Settings == null || string.IsNullOrEmpty(_gripCalKey)) return;
+            if (_gripCal.QualifyingSec <= 0.0) return;   // never learned: don't pollute the dict
+            if (Settings.CarGripCalibration == null)
+                Settings.CarGripCalibration = new Dictionary<string, CarGripCal>();
+            Settings.CarGripCalibration[_gripCalKey] = new CarGripCal
+            {
+                Peak          = (float)_gripCal.Peak,
+                QualifyingSec = (float)_gripCal.QualifyingSec,
+            };
+        }
+
+        /// <summary>Swap the learner to the new car: flush the outgoing
+        /// car's state, then restore the incoming car's (or start fresh).</summary>
+        private void LoadGripCal(string game, string carId)
+        {
+            string key = string.IsNullOrEmpty(carId) ? null : (game ?? "") + "|" + carId;
+            if (key == _gripCalKey) return;
+            FlushGripCal();
+            _gripCalKey = key;
+            CarGripCal saved = null;
+            if (key != null) Settings?.CarGripCalibration?.TryGetValue(key, out saved);
+            if (saved != null) _gripCal.Restore(saved.Peak, saved.QualifyingSec);
+            else _gripCal.Reset();
+            _mbCalPeak = (float)_gripCal.EffectivePeak;
+            _calPrevTicks = 0;
+            _calConvergedLogged = _gripCal.Confidence >= 1.0;
+            if (saved != null)
+                SimHub.Logging.Current.Info(
+                    $"[Trueforce] Grip auto-cal restored for '{key}': peak={_gripCal.Peak:0.000}, "
+                    + $"confidence={_gripCal.Confidence:0.00}");
+        }
+
         /// <summary>Push the test-layer checkboxes into the live effects.
         /// Called at Init after effects are constructed and from the settings
         /// UI on every checkbox change. Layers default OFF, so a fresh
@@ -3681,6 +3759,11 @@ namespace TrueforceForAll.Plugin
             _pRoadKickGain = tl.RoadKickGain;
             // Layer 10: slide-depth counter growth.
             _mbSlideGrowthOn = tl.SlideCounterGrowth;
+            // Layer 11: per-car grip auto-cal. Off = nominal divisor (1.0);
+            // the learner keeps accumulating either way so flipping it on
+            // later applies everything learned so far.
+            _mbAutoCalOn = tl.GripAutoCal;
+            _mbCalPeak = tl.GripAutoCal ? (float)_gripCal.EffectivePeak : 1f;
 
             if (save)
             {
@@ -3735,12 +3818,14 @@ namespace TrueforceForAll.Plugin
                 _mbSlipEma * _pModeBSign / 0.03, _pModeBDirSoft);
 
             // Utilization from the game's grip metric: combined slip with
-            // ~1.0 = at the limit. BPEAK rescales where we treat the limit
-            // (until the PiecewiseCurve calibration lands). The noise floor
-            // zeroes the fuzz the grip channel emits parked / dead straight,
-            // the other half of the center-buzz fix.
-            double u     = ModeBComposer.UtilizationFloor(_mbGripEma     / Math.Max(0.2f, _pModeBPeakU));
-            double uRear = ModeBComposer.UtilizationFloor(_mbGripRearEma / Math.Max(0.2f, _pModeBPeakU));
+            // ~1.0 = at the limit. BPEAK rescales where we treat the limit;
+            // layer 11 multiplies in the per-car learned ceiling (1.0 until
+            // the learner has near-limit seat time in THIS car). The noise
+            // floor zeroes the fuzz the grip channel emits parked / dead
+            // straight, the other half of the center-buzz fix.
+            double peakDiv = Math.Max(0.2, _pModeBPeakU * (double)_mbCalPeak);
+            double u     = ModeBComposer.UtilizationFloor(_mbGripEma     / peakDiv);
+            double uRear = ModeBComposer.UtilizationFloor(_mbGripRearEma / peakDiv);
 
             // Load, v1: longitudinal weight transfer only — braking (surge < 0)
             // loads the front axle, throttle unloads it. ~0.35 of static per g.
