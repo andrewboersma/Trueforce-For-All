@@ -3714,6 +3714,12 @@ namespace TrueforceForAll.Plugin
         // instead of arriving in full at the ±0.03 rad dir saturation.
         private volatile bool _mbSlideGrowthOn;
 
+        // Mode B damper band-limit state (FFB provider thread only). See the
+        // damper block in MaybeReshapeFfb: the raw velocity path self-
+        // oscillated at ~70 Hz through the wheel's physical motion.
+        private float _mbDamperVelLp;
+        private long  _mbDampPrevTicks;
+
         // Crash duck: impact protection for the synthesized force (Mode B
         // core behavior, not a test layer — a crash buzz can physically
         // yank hands). Ticked on the FFB thread inside ComputeModeBForce.
@@ -4090,17 +4096,49 @@ namespace TrueforceForAll.Plugin
                     }
                 }
 
+                // Mode B: band-limit the damper velocity (thirteenth wheel
+                // test, trace-proven). The damper is a delayed velocity
+                // feedback: force moves the wheel, HID reports the velocity
+                // ~15-20 ms late, so above ~1/(4·delay) the "opposing" force
+                // arrives more than half a cycle late and PUMPS the motion.
+                // The trace showed a self-sustained ~70 Hz limit cycle —
+                // force in phase with physical velocity, game telemetry
+                // frozen — at ±6k LSB, dead center of the G923's strongest
+                // motor band. A ~25 ms low-pass drops loop gain ~11× at
+                // 70 Hz (kills the cycle) while a genuine hands-off swing
+                // (1-3 Hz, what the damper exists to catch) passes almost
+                // untouched. Mode A keeps the raw fast path: its loop
+                // dynamics include the game's own force and were validated
+                // as-is on the Horizon titles.
+                if (modeB)
+                {
+                    long nowD = Stopwatch.GetTimestamp();
+                    double dtD = _mbDampPrevTicks == 0
+                        ? 1.0
+                        : (nowD - _mbDampPrevTicks) * 1000.0 / Stopwatch.Frequency;
+                    if (dtD < 0.1) dtD = 0.1; else if (dtD > 50.0) dtD = 50.0;
+                    _mbDampPrevTicks = nowD;
+                    float aD = (float)(1.0 - Math.Exp(-dtD / 25.0));
+                    _mbDamperVelLp += (vel - _mbDamperVelLp) * aD;
+                    vel = _mbDamperVelLp;
+                }
+                else
+                {
+                    _mbDamperVelLp = 0f;
+                    _mbDampPrevTicks = 0;
+                }
+
                 // Center gate: (1 + DAMPCEN) at dead center, smoothstep down to
                 // 1.0 by DAMPWID of lock. taper = 1 at center, 0 beyond the width.
+                // Mode A only: in Mode B the boost multiplies the loop gain of
+                // the oscillator above exactly where SAT stiffness is zero, and
+                // the BDIRK flat spot owns Mode B center calm now.
                 float gate = 1f;
-                if (_pDamperCenterBoost > 0f && _pDamperCenterWidth > 0f)
+                if (!modeB && _pDamperCenterBoost > 0f && _pDamperCenterWidth > 0f)
                 {
                     float absSteer = _lastSteerNorm; if (absSteer < 0f) absSteer = -absSteer;
                     float u = absSteer / _pDamperCenterWidth; if (u > 1f) u = 1f;
                     float taper = 1f - (u * u * (3f - 2f * u));
-                    // (Seventh wheel test: a Mode-B 2× multiplier here made
-                    // small reversals notchy — reverted. The dir flat spot
-                    // owns center stability; DAMPCEN stays user territory.)
                     gate = 1f + _pDamperCenterBoost * taper;
                 }
 
