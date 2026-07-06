@@ -28,9 +28,21 @@ namespace TrueforceForAll.Core
         public double FullKickRateMps { get; set; } = 1.5;
 
         /// <summary>Low-pass time constant on the rate signal. Long enough
-        /// to melt the telemetry-rate staircase, short enough that a kerb
-        /// strike still lands as a distinct kick.</summary>
-        public double SmoothMs { get; set; } = 15.0;
+        /// to melt the telemetry-rate staircase AND frame-rate sign
+        /// alternation, short enough that a kerb strike (a one-sided pulse,
+        /// ~80+ ms) still lands as a distinct kick. 15 ms proved too short
+        /// on the wheel: driveline torque reaction under a hard launch rocks
+        /// the chassis so FL−FR alternates every telemetry frame, and at
+        /// 15 ms that alternation passed through as a ~50 Hz force buzz
+        /// (tenth wheel test, trace-confirmed).</summary>
+        public double SmoothMs { get; set; } = 35.0;
+
+        /// <summary>Kicks below this fraction of full scale are zero, with
+        /// the range above rescaled from the floor (no step). A real
+        /// one-wheel bump is discrete and sizeable; continuous residue from
+        /// suspension jitter is noise by definition and must produce exactly
+        /// zero force at the rim.</summary>
+        public double Deadband { get; set; } = 0.12;
 
         private bool _seeded;
         private double _prevDelta;
@@ -56,7 +68,12 @@ namespace TrueforceForAll.Core
             _rateEma += (rate - _rateEma) * a;
 
             double k = _rateEma / Math.Max(0.05, FullKickRateMps);
-            return Math.Min(1.0, Math.Max(-1.0, k));
+            k = Math.Min(1.0, Math.Max(-1.0, k));
+
+            double d = Math.Min(Math.Max(Deadband, 0.0), 0.9);
+            double mag = Math.Abs(k);
+            if (mag <= d) return 0.0;
+            return Math.Sign(k) * (mag - d) / (1.0 - d);
         }
 
         /// <summary>Clear state (car/game switch, telemetry stall) so the

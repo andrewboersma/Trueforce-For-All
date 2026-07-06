@@ -78,6 +78,38 @@ namespace TrueforceForAll.Core.Tests
         }
 
         [Fact]
+        public void RoadKick_FrameRateAlternationIsSilenced()
+        {
+            // Tenth wheel test (trace-confirmed): a hard launch rocks the
+            // chassis with driveline torque reaction, so FL−FR flips sign
+            // every telemetry frame — a ~50 Hz alternating "kick" that
+            // buzzed the rim off the line. Alternation is noise by
+            // definition (a real bump is one-sided); it must read as zero.
+            var m = new RoadKickModel();
+            m.Tick(0.05, 0.05, 16);   // seed
+            double worst = 0.0;
+            for (int i = 0; i < 120; i++)
+            {
+                double fl = 0.05 + ((i % 2 == 0) ? 0.004 : -0.004);
+                worst = Math.Max(worst, Math.Abs(m.Tick(fl, 0.05, 16)));
+            }
+            Assert.Equal(0.0, worst, 9);
+        }
+
+        [Fact]
+        public void RoadKick_KerbPulseSurvivesTheDeadband()
+        {
+            // A real kerb strike: one wheel compresses one-sided over ~4
+            // frames at ~1.25 m/s. Must still land as a distinct kick.
+            var m = new RoadKickModel();
+            m.Tick(0.05, 0.05, 16);   // seed
+            double peak = 0.0;
+            for (int i = 1; i <= 4; i++)
+                peak = Math.Max(peak, m.Tick(0.05 + 0.02 * i, 0.05, 16));
+            Assert.True(peak > 0.25, $"kerb pulse should survive, got {peak}");
+        }
+
+        [Fact]
         public void RoadKick_ResetForgetsTravelState()
         {
             var m = new RoadKickModel();

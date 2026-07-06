@@ -2547,7 +2547,12 @@ namespace TrueforceForAll.Plugin
             // clears the no-FFB notice once force feedback is captured again.
             if (_ffbTap != null)
             {
-                _ffbTap.GameFfbExpected = _telemetrySource?.IsSessionActive ?? false;
+                // Mode B: the game is SUPPOSED to send nothing (in-game FFB
+                // off, synthesis owns the wheel), so an empty tap is correct
+                // and the "no game FFB reaching the plugin" escalation chain
+                // (broad capture retry + user-facing warning) must stay quiet.
+                _ffbTap.GameFfbExpected = _forceModeB == 0
+                    && (_telemetrySource?.IsSessionActive ?? false);
                 if (_noFfbCaptureNotice != null && _ffbTap.MsSinceLastSample < 1000)
                     _noFfbCaptureNotice = null;
             }
