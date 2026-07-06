@@ -3675,6 +3675,7 @@ namespace TrueforceForAll.Plugin
                 _contentionWarned = false;
                 _contentionSinceTicks = 0;
                 ModeBContentionDetected = false;
+                _crashDuck.Reset();
                 _mbRamp = 0f;
                 _mbPrevTicks = 0;
                 _mbSlipEma = _lastFrontSlipAngle;
@@ -3712,6 +3713,11 @@ namespace TrueforceForAll.Plugin
         // Test layer 10: counter-force grows with slide depth (GAP #2)
         // instead of arriving in full at the ±0.03 rad dir saturation.
         private volatile bool _mbSlideGrowthOn;
+
+        // Crash duck: impact protection for the synthesized force (Mode B
+        // core behavior, not a test layer — a crash buzz can physically
+        // yank hands). Ticked on the FFB thread inside ComputeModeBForce.
+        private readonly CrashDuckModel _crashDuck = new CrashDuckModel();
 
         // Test layer 11 (phase 5): per-car grip-limit auto-calibration. The
         // learner ALWAYS ticks while Mode B runs (so seat time accumulates
@@ -3926,6 +3932,14 @@ namespace TrueforceForAll.Plugin
                 f01 += _mbKickEma * _pRoadKickGain * 0.5 * trail;
             }
             if (_mbCompressorOn) f01 = _mbCompressor.Apply(f01);   // test layer 6
+            // Crash duck (eleventh wheel test: wall hit buzzed the wheel).
+            // Impacts slam every synthesis input to saturation at once and
+            // the composed force whipsaws; go soft instantly, breathe back
+            // over ~600 ms. Horizontal g only, so kerbs never trigger it.
+            double gMag = Math.Sqrt(
+                (double)_lastSurgeAccel * _lastSurgeAccel
+                + (double)_lastSwayAccel * _lastSwayAccel) / 9.81;
+            f01 *= _crashDuck.Tick(gMag, dtMs);
             double v = f01 * _mbRamp * 32767.0;
             if (v > short.MaxValue) v = short.MaxValue;
             else if (v < short.MinValue) v = short.MinValue;
