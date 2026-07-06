@@ -1064,6 +1064,10 @@ namespace TrueforceForAll.Core
             };
             _proc = Process.Start(psi);
             if (_proc == null) throw new InvalidOperationException("Process.Start returned null");
+            // Kill-on-close job: the capture child must die with SimHub, or it
+            // survives taskkill /F holding the USBPcap device + inherited
+            // sockets and poisons the next session (see ChildProcessJob).
+            ChildProcessJob.TryAssign(_proc, Log);
             // Baselines for the watchdog: FFB count at the start of this capture
             // session, and the next watchdog tick.
             _ffbAtCaptureStart = FfbSamplesCaptured;

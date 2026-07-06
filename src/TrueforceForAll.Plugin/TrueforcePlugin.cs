@@ -2015,6 +2015,21 @@ namespace TrueforceForAll.Plugin
         // start producing the moment the device re-attaches.
         private void InitPipeline()
         {
+            // Reap orphaned USBPcapCMD children left by a previous SimHub that
+            // was killed (deploy script, crash, task manager). An orphan holds
+            // the USBPcap capture device (tap discovery fails with error 5 all
+            // session) AND inherited copies of SimHub's UDP sockets (the Forza
+            // telemetry port stays bound under a dead PID). New children are
+            // job-tied to us (ChildProcessJob.TryAssign at spawn) so orphans
+            // stop being created; this sweep cleans up after older builds and
+            // any death that beat the job assignment.
+            try
+            {
+                ChildProcessJob.KillOrphans("USBPcapCMD",
+                    msg => SimHub.Logging.Current.Info($"[Trueforce] {msg}"));
+            }
+            catch { }
+
             // Spawn the loopback helper child process. It does the actual
             // per-process WASAPI loopback in modern .NET (where COM interop is
             // reliable), and streams audio bytes back to us over stdout.
