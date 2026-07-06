@@ -979,7 +979,10 @@
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="The rear pulse thumps at the actual spinning-wheel rev rate - burnouts feel like the wheels, not a generic buzz. Needs layer 1."/>
                 <CheckBox x:Name="Layer6Check" Margin="0,0,0,2" Content="6. Mode B force compressor"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Soft-knee ceiling on the synthesized force: stacked cornering weight + counter-force compress into the top of the range instead of clipping flat. Crank Strength without the hard wall."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Soft-knee ceiling on the synthesized force: stacked cornering weight + counter-force compress into the top of the range instead of clipping flat. Crank Strength without the hard wall."/>
+                <CheckBox x:Name="Layer7Check" Margin="0,0,0,2" Content="7. Suspension-based steering load"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Steering weight breathes with REAL front-axle load (suspension compression vs learned ride height): braking dive loads up, crests go light, kerb strikes pulse through the wheel. Replaces the accel-based approximation."/>
             </StackPanel>
 
             <!-- Effects -->

@@ -2944,6 +2944,23 @@ namespace TrueforceForAll.Plugin
                 _lastFrontCombined = (float)frame.WheelSlip.Value;   // max-abs all four
                 _lastRearCombined  = _lastFrontCombined;
             }
+            // Test layer 7 input: front suspension compression vs its own
+            // slow baseline = live front-axle load ratio. The baseline EMA
+            // (~3 s) learns the car's ride height, so the ratio reads dive,
+            // kerbs and dips without per-car calibration. Telemetry thread
+            // writes; ComputeModeBForce reads.
+            if (frame.FrontSuspTravelMeters.HasValue)
+            {
+                float travel = (float)frame.FrontSuspTravelMeters.Value;
+                if (travel > 0.001f)
+                {
+                    float baseline = _mbSuspBaseline;
+                    _mbSuspBaseline = baseline <= 0f
+                        ? travel
+                        : baseline + (travel - baseline) * 0.005f;   // ~3 s at 60 Hz
+                    _lastFrontSuspRatio = travel / Math.Max(0.005f, _mbSuspBaseline);
+                }
+            }
             if (frame.SteeringAngle.HasValue)
             {
                 float newSteer = (float)frame.SteeringAngle.Value;
@@ -3476,6 +3493,11 @@ namespace TrueforceForAll.Plugin
         private float _pModeBCounterGain = 0.5f;   // BCS  / "Slide counter-force" slider
         private volatile float _lastSurgeAccel;    // m/s², cached in DispatchFrame
         private volatile float _lastSwayAccel;     // m/s² lateral, cached in DispatchFrame
+        // Test layer 7: front suspension compression over its learned ride
+        // height — the live front-load ratio (1.0 = static, >1 = loaded).
+        private float _mbSuspBaseline;
+        private volatile float _lastFrontSuspRatio = 1f;
+        private volatile bool _mbSuspLoadOn;
         // Grip utilization source: the game's own per-tire combined slip
         // (front pair), NOT slip angle. Slip angle correlates with steering
         // input — a slip-angle threshold makes "grip" break at a fixed wheel
@@ -3558,6 +3580,7 @@ namespace TrueforceForAll.Plugin
             if (KerbThump != null)    KerbThump.Enabled    = tl.KerbThump;
             if (LockupJudder != null) LockupJudder.Enabled = tl.LockupJudder;
             _mbCompressorOn = tl.ModeBCompressor;
+            _mbSuspLoadOn   = tl.SuspensionLoad;
 
             if (save)
             {
@@ -3608,6 +3631,15 @@ namespace TrueforceForAll.Plugin
             // Load, v1: longitudinal weight transfer only — braking (surge < 0)
             // loads the front axle, throttle unloads it. ~0.35 of static per g.
             double load01 = 1.0 - 0.35 * (_lastSurgeAccel / 9.81);
+            // Test layer 7: real front load from suspension compression vs
+            // learned ride height replaces the surge approximation — dive,
+            // kerb strikes and crests breathe through the steering weight.
+            if (_mbSuspLoadOn)
+            {
+                double r = _lastFrontSuspRatio;
+                if (r < 0.4) r = 0.4; else if (r > 1.8) r = 1.8;
+                load01 = r;
+            }
 
             // Per-axle composition (ModeBComposer): cornering weight builds
             // with lateral g on top of the SAT curve; rear utilization excess

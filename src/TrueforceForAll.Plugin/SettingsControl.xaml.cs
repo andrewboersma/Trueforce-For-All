@@ -496,6 +496,7 @@ namespace TrueforceForAll.Plugin
                     Layer4Check.IsChecked = tl.PredictiveSlip;
                     Layer5Check.IsChecked = tl.RevLockedWheelspin;
                     Layer6Check.IsChecked = tl.ModeBCompressor;
+                    Layer7Check.IsChecked = tl.SuspensionLoad;
                 }
 
                 // Collision (per-car overridable like the other effects)
@@ -4050,6 +4051,7 @@ namespace TrueforceForAll.Plugin
             tl.PredictiveSlip     = Layer4Check.IsChecked == true;
             tl.RevLockedWheelspin = Layer5Check.IsChecked == true;
             tl.ModeBCompressor    = Layer6Check.IsChecked == true;
+            tl.SuspensionLoad     = Layer7Check.IsChecked == true;
             _plugin.ApplyTestLayers(save: true);
         }
 

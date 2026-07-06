@@ -578,6 +578,7 @@ namespace TrueforceForAll.Plugin
         public bool PredictiveSlip     { get; set; }   // 4: scrub onset leads fast-rising slip
         public bool RevLockedWheelspin { get; set; }   // 5: rear pulse tracks wheel rev rate
         public bool ModeBCompressor    { get; set; }   // 6: soft-knee ceiling on Mode B force
+        public bool SuspensionLoad     { get; set; }   // 7: Mode B load from suspension compression
     }
 
     public sealed class PerformanceSettings
