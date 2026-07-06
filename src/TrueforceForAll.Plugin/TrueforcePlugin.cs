@@ -8160,7 +8160,15 @@ namespace TrueforceForAll.Plugin
             // Heartbeat for the liveness watchdog: our stream's packets-sent
             // count. Reads the current device each call, so it survives device
             // swaps. While streaming this climbs ~1 kHz.
-            tap.SetSendActivityProbe(() => _device?.PacketsSent ?? 0);
+            //
+            // Mode B gate: in full synthesis the game sends NO classic FFB, so
+            // "we're streaming but the capture parses nothing" is the NORMAL
+            // state, and the watchdog would otherwise restart the tap (with
+            // its multi-second bus scans) every ~15 s all session (observed on
+            // FM8, 2026-07-05). Freezing the probe makes the delta read 0 →
+            // watchdog inert; the moment Mode B disarms the count resumes
+            // climbing and the watchdog (and a fresh tap) come right back.
+            tap.SetSendActivityProbe(() => _forceModeB != 0 ? 0 : (_device?.PacketsSent ?? 0));
 
             // The tap healed a drifted address (same wheel identity, new USBPcap
             // location after a replug/re-enumeration). If the user has a manual
