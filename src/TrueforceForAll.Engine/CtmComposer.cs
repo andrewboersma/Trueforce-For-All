@@ -51,6 +51,7 @@ namespace TrueforceForAll.Core
             f.FrontGrip01 = front;
             f.RearGrip01  = rear;
             f.GripBalance = rear - front;
+            f.Caps |= SignalGroups.AxleRollups;
         }
 
         private static void GetAxleWeights(in TelemetryFrame f,

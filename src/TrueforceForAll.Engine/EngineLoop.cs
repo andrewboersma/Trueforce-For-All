@@ -94,11 +94,17 @@ namespace TrueforceForAll.Core
                     var fx = Effects;
                     if (fx != null && _resampler.TrySample(nowTicks, out var frame))
                     {
-                        // Phase 2 CTM stage: axle rollups + edge events on the
-                        // RESAMPLED frame, so effects see them at the fixed
-                        // 500 Hz rate the deriver's hysteresis assumes.
+                        // Phase 2 CTM stage: caps + axle rollups + edge events
+                        // on the RESAMPLED frame, so effects see them at the
+                        // fixed 500 Hz rate the deriver's hysteresis assumes.
+                        // Caps first (Native from field presence), then each
+                        // deriving stage adds its own Derived bit — effects
+                        // trust Events/rollups only when the bit says the
+                        // stage actually ran.
+                        frame.Caps = SignalCaps.InferNative(in frame);
                         CtmComposer.Compose(ref frame);
                         frame.Events = _events.Derive(in frame);
+                        frame.Caps |= SignalGroups.DerivedEvents;
                         for (int i = 0; i < fx.Length; i++)
                         {
                             try { fx[i].OnTelemetry(frame); }

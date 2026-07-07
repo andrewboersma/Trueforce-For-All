@@ -329,8 +329,16 @@ namespace TrueforceForAll.Core
 
         /// <summary>Edge events derived by EventDeriver from frame-to-frame
         /// transitions (breakaway, lockup, wheelspin, gear, kerb, airborne).
-        /// None on sources/paths that don't run the deriver.</summary>
+        /// None on sources/paths that don't run the deriver — check
+        /// <see cref="Caps"/> for <see cref="SignalGroups.DerivedEvents"/> to
+        /// tell that apart from "no edge this frame".</summary>
         public FrameEvents Events;
+
+        /// <summary>Capability flags: which signal groups this frame actually
+        /// carries (Native, inferred from field presence) and which engine
+        /// stages ran on it (Derived, stamped by the stage). Stamped on the
+        /// engine thread's CTM stage; None on paths that bypass it.</summary>
+        public SignalGroups Caps;
 
         // ---- Diagnostics ----
         /// <summary>Stopwatch ticks at which the source captured this frame. Set by EmitFrame.</summary>
@@ -357,6 +365,62 @@ namespace TrueforceForAll.Core
         RumbleStripEnd      = 1 << 10,
         AirborneStart       = 1 << 11,
         AirborneEnd         = 1 << 12,
+    }
+
+    /// <summary>CTM capability flags (phase 2). One bit per signal GROUP, so
+    /// consumers ask "does this frame carry X" once instead of null-checking
+    /// individual fields — and, for the Derived bits, so effects know whether
+    /// an engine stage ran on this frame at all. That second question is the
+    /// one null checks cannot answer: <c>Events == None</c> means either "no
+    /// edge this frame" or "nobody derived events", and an effect that guesses
+    /// wrong either misses every shift or double-triggers. Native bits are
+    /// inferred from field presence (SignalCaps.InferNative); Derived bits are
+    /// stamped by the stage that computed the data (CtmComposer, EngineLoop's
+    /// deriver step).</summary>
+    [Flags]
+    public enum SignalGroups
+    {
+        None = 0,
+
+        // ---- Native: measured by the telemetry source ----
+        Gear        = 1 << 0,   // Gear string present
+        Steering    = 1 << 1,   // SteeringAngle
+        AccelG      = 1 << 2,   // surge / sway / heave, any of them
+        SlipScalars = 1 << 3,   // WheelSlip / FrontSlipAngleRad
+        TireQuads   = 1 << 4,   // per-tire quads (HasTireQuads)
+        SurfaceFeel = 1 << 5,   // SurfaceRumble / OnRumbleStrip
+        Airborne    = 1 << 6,
+        Collision   = 1 << 7,   // CollisionMagnitude
+
+        // ---- Derived: computed by engine stages, not the source ----
+        AxleRollups   = 1 << 16,  // CtmComposer ran (FrontGrip01/RearGrip01/GripBalance)
+        DerivedEvents = 1 << 17,  // EventDeriver ran (Events field is authoritative)
+    }
+
+    /// <summary>Stamps the Native half of <see cref="SignalGroups"/> from
+    /// field presence. Called on the engine thread on the RESAMPLED frame
+    /// (EngineLoop's CTM stage) so the caps always describe exactly the frame
+    /// the effects receive — no per-source stamping to keep in sync, and
+    /// nothing for the resampler to carry through interpolation.</summary>
+    public static class SignalCaps
+    {
+        public static SignalGroups InferNative(in TelemetryFrame f)
+        {
+            var caps = SignalGroups.None;
+            if (!string.IsNullOrEmpty(f.Gear))            caps |= SignalGroups.Gear;
+            if (f.SteeringAngle.HasValue)                 caps |= SignalGroups.Steering;
+            if (f.AccelerationSurge.HasValue
+                || f.AccelerationSway.HasValue
+                || f.AccelerationHeave.HasValue)          caps |= SignalGroups.AccelG;
+            if (f.WheelSlip.HasValue
+                || f.FrontSlipAngleRad.HasValue)          caps |= SignalGroups.SlipScalars;
+            if (f.HasTireQuads)                           caps |= SignalGroups.TireQuads;
+            if (f.SurfaceRumble.HasValue
+                || f.OnRumbleStrip.HasValue)              caps |= SignalGroups.SurfaceFeel;
+            if (f.Airborne.HasValue)                      caps |= SignalGroups.Airborne;
+            if (f.CollisionMagnitude.HasValue)            caps |= SignalGroups.Collision;
+            return caps;
+        }
     }
 
     /// <summary>Default base class for sources. Handles MeasuredHz tracking

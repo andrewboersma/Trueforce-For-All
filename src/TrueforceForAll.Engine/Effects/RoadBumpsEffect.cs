@@ -244,9 +244,15 @@ namespace TrueforceForAll.Plugin.Effects
                     && !double.IsNaN(sr) && !double.IsInfinity(sr))
                     surfaceNorm = Math.Min(1.0, Math.Abs(sr) * SurfaceRumbleScale);
 
+                // Phase 2: the deriver's RumbleStripStart edge is authoritative
+                // when the CTM stage ran (Caps carries DerivedEvents); the
+                // local edge detector remains for paths that bypass it.
                 bool onStrip = f.OnRumbleStrip ?? false;
                 long nowSw = Stopwatch.GetTimestamp();
-                if (onStrip && !_prevOnRumbleStrip) _rsPulseStartTicks = nowSw;
+                bool kerbEdge = (f.Caps & SignalGroups.DerivedEvents) != 0
+                    ? (f.Events & FrameEvents.RumbleStripStart) != 0
+                    : onStrip && !_prevOnRumbleStrip;
+                if (kerbEdge) _rsPulseStartTicks = nowSw;
                 _prevOnRumbleStrip = onStrip;
 
                 double pulseNorm = 0;

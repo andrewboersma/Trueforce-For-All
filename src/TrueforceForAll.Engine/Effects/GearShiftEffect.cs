@@ -122,7 +122,15 @@ namespace TrueforceForAll.Plugin.Effects
                 return;
             }
 
-            if (_lastGear != null && _lastGear != gear)
+            // Phase 2: consume the deriver's GearChanged edge when the CTM
+            // stage ran on this frame (it owns first-frame seeding and fires
+            // exactly once per change); fall back to the local string diff on
+            // paths that bypass the engine loop, where Caps is None.
+            bool changed = (f.Caps & SignalGroups.DerivedEvents) != 0
+                ? (f.Events & FrameEvents.GearChanged) != 0
+                : _lastGear != null && _lastGear != gear;
+
+            if (changed)
             {
                 // Sequential gearboxes pass through "N" between every gear, so
                 // every shift triggers two transitions: gear→N then N→gear.
