@@ -22,6 +22,14 @@ namespace TrueforceForAll.Plugin.Effects
         /// thud so the cues stay distinguishable.</summary>
         public float Freq { get; set; } = 30f;
 
+        // Phase 6 contract: a momentary alert around its thump frequency.
+        public override EffectClass PriorityClass => EffectClass.Transient;
+        public override void GetCurrentBand(out double loHz, out double hiHz)
+        {
+            loHz = Freq * 0.7;
+            hiHz = Freq * 1.6;
+        }
+
         public int   EnvelopeMs { get; set; } = 60;
         public float PeakAmp    { get; set; } = 0.40f;
 

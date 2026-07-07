@@ -17,6 +17,14 @@ namespace TrueforceForAll.Plugin.Effects
         /// <summary>Thud frequency (Hz). 40 Hz = solid mechanical clunk feel.</summary>
         public float Freq { get; set; } = 40.0f;
 
+        // Phase 6 contract: a momentary alert around its knock frequency.
+        public override EffectClass PriorityClass => EffectClass.Transient;
+        public override void GetCurrentBand(out double loHz, out double hiHz)
+        {
+            loHz = Freq * 0.7;
+            hiHz = Freq * 1.6;
+        }
+
         /// <summary>Envelope length in milliseconds.</summary>
         public int EnvelopeMs { get; set; } = 80;
 

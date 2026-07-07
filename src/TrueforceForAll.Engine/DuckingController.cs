@@ -52,6 +52,16 @@ namespace TrueforceForAll.Core
         public AirborneEffect     Airborne;
         public IDuckable          Audio;
 
+        // Phase 6: frequency-aware priority arbiter (see BandArbiter). Owned
+        // here so the host's only switch is the flag: when true, sidechain
+        // multipliers come from class x activity x band-overlap instead of
+        // the fixed tier ladder. The airborne stage applies identically in
+        // both modes. Volatile: toggled from the UI thread, read on the
+        // engine thread.
+        public volatile bool UseBandArbiter;
+        public BandArbiter Arbiter { get; } = new BandArbiter();
+        private TelemetryEffect[] _arbiterTargets;
+
         // Smoothed per-tier multipliers + the airborne envelope. State lives
         // here so the harness can snapshot it per tick.
         private float _duckL0 = 1.0f;   // engine + audio
@@ -80,6 +90,12 @@ namespace TrueforceForAll.Core
         /// without re-wiring).</summary>
         public void Update(float depth, float attackMs, float releaseMs)
         {
+            if (UseBandArbiter)
+            {
+                UpdateViaArbiter(depth, attackMs, releaseMs);
+                return;
+            }
+
             // Max activity at each tier.
             double l1 = 0, l2 = 0, l3 = 0;
             if (RoadBumps    != null) l1 = Math.Max(l1, RoadBumps.ActivityLevel);
@@ -151,6 +167,65 @@ namespace TrueforceForAll.Core
             if (GearShift    != null) GearShift.DuckMultiplier      = fShift;
             if (AbsClick     != null) AbsClick.DuckMultiplier       = fAbs;
             if (Collision    != null) Collision.DuckMultiplier      = fColl;
+        }
+
+        /// <summary>Phase 6 sidechain path: multipliers come from the band
+        /// arbiter (class x activity x band overlap) instead of the tier
+        /// ladder. The airborne stage is unchanged and folds in identically —
+        /// it is a physical-state duck, orthogonal to masking.</summary>
+        private void UpdateViaArbiter(float depth, float attackMs, float releaseMs)
+        {
+            if (_arbiterTargets == null)
+            {
+                var list = new System.Collections.Generic.List<TelemetryEffect>(12);
+                if (EnginePulse  != null) list.Add(EnginePulse);
+                if (RoadBumps    != null) list.Add(RoadBumps);
+                if (TractionLoss != null) list.Add(TractionLoss);
+                if (AxleSlip     != null) list.Add(AxleSlip);
+                if (LockupJudder != null) list.Add(LockupJudder);
+                if (KerbThump    != null) list.Add(KerbThump);
+                if (GearShift    != null) list.Add(GearShift);
+                if (AbsClick     != null) list.Add(AbsClick);
+                if (PitLimiter   != null) list.Add(PitLimiter);
+                if (Drs          != null) list.Add(Drs);
+                if (Collision    != null) list.Add(Collision);
+                if (RevLimiter   != null) list.Add(RevLimiter);
+                _arbiterTargets = list.ToArray();
+                Arbiter.Bind(_arbiterTargets);
+            }
+
+            Arbiter.Arbitrate(depth, attackMs, releaseMs);
+
+            // Airborne stage, verbatim from the tier path.
+            bool  airActive = Airborne != null && Airborne.AirborneActive;
+            float airReduce = Airborne?.Reduction ?? 0f;
+            float airTarget = airActive ? Math.Max(0f, 1f - airReduce) : 1f;
+            _duckAir = SmoothDuck(_duckAir, airTarget, attackMs, releaseMs);
+
+            float fEngine   = (Airborne != null && Airborne.DuckEngine)       ? _duckAir : 1f;
+            float fAudio    = (Airborne != null && Airborne.DuckAudio)        ? _duckAir : 1f;
+            float fBumps    = (Airborne != null && Airborne.DuckRoadBumps)    ? _duckAir : 1f;
+            float fTraction = (Airborne != null && Airborne.DuckTractionLoss) ? _duckAir : 1f;
+            float fRev      = (Airborne != null && Airborne.DuckRevLimiter)   ? _duckAir : 1f;
+            float fPit      = (Airborne != null && Airborne.DuckPitLimiter)   ? _duckAir : 1f;
+            float fDrs      = (Airborne != null && Airborne.DuckDrs)          ? _duckAir : 1f;
+            float fShift    = (Airborne != null && Airborne.DuckGearShift)    ? _duckAir : 1f;
+            float fAbs      = (Airborne != null && Airborne.DuckAbs)          ? _duckAir : 1f;
+            float fColl     = (Airborne != null && Airborne.DuckCollision)    ? _duckAir : 1f;
+
+            if (EnginePulse  != null) EnginePulse.DuckMultiplier    = Arbiter.MultiplierFor(EnginePulse) * fEngine;
+            if (Audio        != null) Audio.DuckMultiplier          = Arbiter.AudioMultiplier * fAudio;
+            if (RoadBumps    != null) RoadBumps.DuckMultiplier      = Arbiter.MultiplierFor(RoadBumps) * fBumps;
+            if (TractionLoss != null) TractionLoss.DuckMultiplier   = Arbiter.MultiplierFor(TractionLoss) * fTraction;
+            if (AxleSlip     != null) AxleSlip.DuckMultiplier       = Arbiter.MultiplierFor(AxleSlip) * fTraction;
+            if (LockupJudder != null) LockupJudder.DuckMultiplier   = Arbiter.MultiplierFor(LockupJudder) * fTraction;
+            if (KerbThump    != null) KerbThump.DuckMultiplier      = Arbiter.MultiplierFor(KerbThump) * fBumps;
+            if (Drs          != null) Drs.SustainedDuckMultiplier   = Arbiter.MultiplierFor(Drs) * fDrs;
+            if (RevLimiter   != null) RevLimiter.DuckMultiplier     = Arbiter.MultiplierFor(RevLimiter) * fRev;
+            if (PitLimiter   != null) PitLimiter.DuckMultiplier     = Arbiter.MultiplierFor(PitLimiter) * fPit;
+            if (GearShift    != null) GearShift.DuckMultiplier      = Arbiter.MultiplierFor(GearShift) * fShift;
+            if (AbsClick     != null) AbsClick.DuckMultiplier       = Arbiter.MultiplierFor(AbsClick) * fAbs;
+            if (Collision    != null) Collision.DuckMultiplier      = Arbiter.MultiplierFor(Collision) * fColl;
         }
     }
 }

@@ -35,6 +35,16 @@ namespace TrueforceForAll.Plugin.Effects
         /// wheel reads around -1).</summary>
         public float FullSeverityRatio { get; set; } = 0.9f;
 
+        // Phase 6 contract: lockup is grip information. The pulse train's
+        // energy spans the live pulse rate through its first few harmonics
+        // (a slap, not a sine).
+        public override EffectClass PriorityClass => EffectClass.GripState;
+        public override void GetCurrentBand(out double loHz, out double hiHz)
+        {
+            loHz = Math.Max(2.0, _pulseHz * 0.8);
+            hiHz = Math.Min(400.0, _pulseHz * 4.0);
+        }
+
         private const double SampleRateHz = 4000.0;
 
         // Telemetry → render state.

@@ -54,6 +54,24 @@ namespace TrueforceForAll.Plugin.Effects
         public float PitchMaxHz   { get; set; } = 600.0f;
         public float PitchMaxKmh  { get; set; } = 200.0f;
 
+        // Phase 6 contract: slip texture is grip information. Band = the
+        // noise window for the default Noise waveform, else the tonal pitch
+        // range; either way capped at the wheel-relevant 400 Hz.
+        public override EffectClass PriorityClass => EffectClass.GripState;
+        public override void GetCurrentBand(out double loHz, out double hiHz)
+        {
+            if (Waveform == Waveform.Noise)
+            {
+                loHz = Math.Max(10.0, NoiseHighpassHz);
+                hiHz = Math.Min(400.0, Math.Max(loHz + 10.0, NoiseLowpassHz));
+            }
+            else
+            {
+                loHz = PitchBaseHz * 0.7;
+                hiHz = Math.Min(400.0, PitchMaxHz);
+            }
+        }
+
         public Waveform Waveform
         {
             get => _noise.Waveform;

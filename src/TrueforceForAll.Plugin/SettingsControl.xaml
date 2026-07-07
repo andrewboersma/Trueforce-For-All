@@ -1030,7 +1030,10 @@
                 <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Counter-steer pull grows with how DEEP the slide is instead of arriving all at once: a shallow drift asks politely, a big moment yanks toward opposite lock. Test with progressively bigger power slides."/>
                 <CheckBox x:Name="Layer11Check" Margin="0,0,0,2" Content="11. Per-car grip auto-calibration"
                           Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
-                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Learns where each car's grip metric ACTUALLY tops out while you drive (about a lap of pushing) and normalizes the wheel's limit feel to it - no more cars that never go light or live saturated. Automatic, per car, remembered between sessions. Nothing changes until it has seen you at the limit."/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,8" Text="Learns where each car's grip metric ACTUALLY tops out while you drive (about a lap of pushing) and normalizes the wheel's limit feel to it - no more cars that never go light or live saturated. Automatic, per car, remembered between sessions. Nothing changes until it has seen you at the limit."/>
+                <CheckBox x:Name="Layer12Check" Margin="0,0,0,2" Content="12. Frequency-aware ducking"
+                          Checked="TestLayerCheck_Changed" Unchecked="TestLayerCheck_Changed"/>
+                <TextBlock Style="{StaticResource HelpText}" Margin="20,0,0,0" Text="Effects only duck each other when they actually share a frequency band, and grip cues (scrub, judder, slip) always win theirs - a gear thud no longer dims a front scrub two octaves away, while slip textures cut hard through the engine pulse. Test: hold a slide while revving high, the scrub should stay crisp."/>
             </StackPanel>
 
             <!-- Effects -->

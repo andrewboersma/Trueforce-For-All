@@ -53,6 +53,20 @@ namespace TrueforceForAll.Plugin.Effects
         /// <summary>GripBalance magnitude treated as full imbalance.</summary>
         public float SalienceFullAt { get; set; } = 0.35f;
 
+        // Phase 6 contract: slip scrub IS grip information — top class, and
+        // the band tracks the live voices so the arbiter ducks only what the
+        // scrub actually masks.
+        public override EffectClass PriorityClass => EffectClass.GripState;
+        public override void GetCurrentBand(out double loHz, out double hiHz)
+        {
+            bool front = _frontAmp > 0.005f || _frontTargetAmp > 0.01f;
+            bool rear  = _rearAmp  > 0.005f || _rearTargetAmp  > 0.01f;
+            double lo = rear || !front ? _rearFreq  : _frontFreq;
+            double hi = front || !rear ? _frontFreq : _rearFreq;
+            loHz = Math.Min(lo, hi) * 0.8;
+            hiHz = Math.Max(lo, hi) * 1.25;
+        }
+
         /// <summary>Test layer 4 — predictive onset: lead the front voice by
         /// extrapolating utilization along its rate of change, so the scrub
         /// whispers BEFORE the limit arrives when you're rushing at it (a

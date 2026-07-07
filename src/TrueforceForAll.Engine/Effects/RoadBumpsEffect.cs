@@ -55,6 +55,18 @@ namespace TrueforceForAll.Plugin.Effects
             set => _heave.Freq = value;
         }
 
+        // Phase 6 contract: road texture is Ambience (base class default);
+        // band spans the heave thump up through the surface channel's noise
+        // window, capped at the wheel-relevant 400 Hz.
+        public override void GetCurrentBand(out double loHz, out double hiHz)
+        {
+            loHz = Math.Max(10.0, Freq * 0.7);
+            double hiSurface = SurfaceEnabled
+                ? Math.Max(SurfaceFreq * 1.4, SurfaceLowpassHz)
+                : Freq * 1.4;
+            hiHz = Math.Min(400.0, Math.Max(loHz + 10.0, hiSurface));
+        }
+
         // ---- Surface channel (Forza) ----
 
         /// <summary>Master toggle for the Forza-only surface-texture channel.

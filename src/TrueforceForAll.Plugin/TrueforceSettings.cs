@@ -609,6 +609,7 @@ namespace TrueforceForAll.Plugin
         public bool RoadKick           { get; set; } = true;   // 9: one-wheel bump kick in the force channel (GAP #3)
         public bool SlideCounterGrowth { get; set; } = true;   // 10: counter grows with slide depth (GAP #2)
         public bool GripAutoCal        { get; set; } = true;   // 11: per-car grip-limit auto-calibration (phase 5)
+        public bool BandArbiter        { get; set; }           // 12: frequency-aware priority ducking (phase 6)
 
         // Per-layer strength (effect Gain). Kerb thump defaults hot: the
         // first wheel test rated it "not very noticeable" at 1.0.

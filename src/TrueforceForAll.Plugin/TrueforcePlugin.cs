@@ -3824,6 +3824,9 @@ namespace TrueforceForAll.Plugin
             // later applies everything learned so far.
             _mbAutoCalOn = tl.GripAutoCal;
             _mbCalPeak = tl.GripAutoCal ? (float)_gripCal.EffectivePeak : 1f;
+            // Layer 12: frequency-aware priority ducking (phase 6 arbiter)
+            // replaces the fixed tier ladder while checked.
+            _ducking.UseBandArbiter = tl.BandArbiter;
 
             if (save)
             {
