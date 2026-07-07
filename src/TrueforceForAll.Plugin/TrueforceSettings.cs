@@ -591,8 +591,11 @@ namespace TrueforceForAll.Plugin
     /// <summary>One bool per test layer, in intended test order. See the
     /// "Test layers" section in the settings UI. Defaults reflect on-wheel
     /// validation (2026-07-06 session): every layer rated a keeper ships ON
-    /// so a fresh install gets the full validated stack; 2 (kerb thump)
-    /// and 11 (grip auto-cal) stay OFF pending a clearer verdict.</summary>
+    /// so a fresh install gets the full validated stack; only 2 (kerb
+    /// thump) stays OFF pending a clearer verdict. 11 (grip auto-cal)
+    /// graduated after two cars learned peaks of 1.48 and 1.71 on day one
+    /// and both drove right — and its confidence fade means it is exactly
+    /// a no-op until it has evidence.</summary>
     public sealed class TestLayerSettings
     {
         public bool AxleSlipVoices     { get; set; } = true;   // 1: per-axle scrub + rear pulse + judder
@@ -605,7 +608,7 @@ namespace TrueforceForAll.Plugin
         public bool EarlyTorquePeak    { get; set; } = true;   // 8: torque plateaus at 75% utilization (GAP #1)
         public bool RoadKick           { get; set; } = true;   // 9: one-wheel bump kick in the force channel (GAP #3)
         public bool SlideCounterGrowth { get; set; } = true;   // 10: counter grows with slide depth (GAP #2)
-        public bool GripAutoCal        { get; set; }           // 11: per-car grip-limit auto-calibration (phase 5)
+        public bool GripAutoCal        { get; set; } = true;   // 11: per-car grip-limit auto-calibration (phase 5)
 
         // Per-layer strength (effect Gain). Kerb thump defaults hot: the
         // first wheel test rated it "not very noticeable" at 1.0.
